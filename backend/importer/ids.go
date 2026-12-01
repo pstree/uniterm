@@ -11,7 +11,8 @@ import (
 // `conn-<ts>-<rand>` / `grp-<ts>-<rand>` convention. Exact charset need not
 // match the frontend; uniqueness (crypto/rand) is what matters.
 func newConnectionID() string { return newID("conn") }
-func newGroupID() string     { return newID("grp") }
+func newGroupID() string      { return newID("grp") }
+func newTunnelID() string     { return newID("tun") }
 
 func newID(prefix string) string {
 	b := make([]byte, 6)

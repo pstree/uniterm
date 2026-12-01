@@ -24,9 +24,12 @@ type ParseOptions struct {
 
 // ImportResult is the normalized output of every provider. IDs are already
 // regenerated; Warnings records non-fatal issues (e.g. "password not imported").
+// Tunnels are the source tool's saved port forwards, already pointed at the
+// newly generated connection ids; only providers that store them fill it in.
 type ImportResult struct {
 	Groups      []session.ConnectionGroup  `json:"groups"`
 	Connections []session.ConnectionConfig `json:"connections"`
+	Tunnels     []session.Tunnel           `json:"tunnels"`
 	Warnings    []string                   `json:"warnings"`
 }
 

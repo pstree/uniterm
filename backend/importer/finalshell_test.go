@@ -3,7 +3,10 @@ package importer
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/ys-ll/uniterm/backend/session"
 )
 
 // writeFinalShellDir builds a conn directory from raw JSON files and returns
@@ -118,6 +121,118 @@ func TestFinalShellDefaults(t *testing.T) {
 	rdpConn := res.Connections[1]
 	if rdpConn.Port != 3389 || rdpConn.RdpFixedWidth != -1 || rdpConn.RdpFixedHeight != -1 {
 		t.Errorf("rdp defaults (port 3389, fullscreen sentinel) not applied: %+v", rdpConn)
+	}
+}
+
+// TestFinalShellImportsPasswords: every entry carries a self-decrypting blob in
+// its "password" field, so the saved password lands on the connection. A blob
+// that does not decrypt leaves the password empty and reports a warning rather
+// than dropping the entry.
+func TestFinalShellImportsPasswords(t *testing.T) {
+	dir := writeFinalShellDir(t, map[string]string{
+		"aa_connect_config.json": `{"name":"Good","host":"10.2.2.1","port":22,"user_name":"deploy","password":"AxFjBSEsRw0bnw3Enu5BoQ==","parent_id":"root","conection_type":100,"delete_time":0}`,
+		"bb_connect_config.json": `{"name":"Bad","host":"10.2.2.2","port":22,"user_name":"deploy","password":"%%%%","parent_id":"root","conection_type":100,"delete_time":0}`,
+		"cc_connect_config.json": `{"name":"None","host":"10.2.2.3","port":22,"user_name":"deploy","parent_id":"root","conection_type":100,"delete_time":0}`,
+		"dd_connect_config.json": `{"name":"Windows Box","host":"10.2.2.4","port":3389,"user_name":"admin","password":"AQEBAQEBAQEHLAHp5FEXHg==","parent_id":"root","conection_type":101,"delete_time":0}`,
+	})
+
+	res, err := parseFinalShell(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Connections) != 4 {
+		t.Fatalf("expected 4 connections, got %d", len(res.Connections))
+	}
+	byName := map[string]session.ConnectionConfig{}
+	for _, c := range res.Connections {
+		byName[c.Name] = c
+	}
+	if got := byName["Good"]; got.Password != "hunter2" || got.AuthType != "password" {
+		t.Errorf("ssh password should be decrypted and imported: %+v", got)
+	}
+	if got := byName["Windows Box"]; got.Password != "a" {
+		t.Errorf("rdp password should be decrypted and imported: %+v", got)
+	}
+	if got := byName["Bad"]; got.Password != "" {
+		t.Errorf("undecryptable password must stay empty: %+v", got)
+	}
+	if got := byName["None"]; got.Password != "" {
+		t.Errorf("missing password must stay empty: %+v", got)
+	}
+	if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "password") {
+		t.Errorf("expected one password warning, got %v", res.Warnings)
+	}
+}
+
+// TestFinalShellImportsPortForwards: FinalShell keeps port forwards inside the
+// connection JSON (port_forwarding_list / remote_port_forwarding) and each one
+// becomes a tunnel bound to the imported connection, with listen/destination
+// sides mapped onto uniterm's listen/target fields.
+func TestFinalShellImportsPortForwards(t *testing.T) {
+	dir := writeFinalShellDir(t, map[string]string{
+		"aa11_connect_config.json": `{
+			"name":"db-hop","host":"10.3.3.1","port":22,"user_name":"deploy","parent_id":"root",
+			"conection_type":100,"delete_time":0,"forwarding_auto_reconnect":false,
+			"port_forwarding_list":[
+				{"port":33062,"ip":"127.0.0.1","dst_address":"10.0.0.5","name":"数据库","dst_port":3306,"id":1753870323,"type":100},
+				{"port":8080,"ip":"","dst_address":"10.0.0.6","name":"","dst_port":80,"id":2,"type":100},
+				{"port":1080,"ip":"127.0.0.1","dst_address":"","name":"socks","dst_port":0,"id":3,"type":200}
+			],
+			"remote_port_forwarding":{
+				"9":{"port":9000,"ip":"127.0.0.1","dst_address":"10.0.0.9","name":"回程","dst_port":9000,"type":100}
+			}
+		}`,
+		"bb22_connect_config.json": `{"name":"no-forwards","host":"10.3.3.2","port":22,"user_name":"deploy",
+			"parent_id":"root","conection_type":100,"delete_time":0,"port_forwarding_list":[],"remote_port_forwarding":{}}`,
+	})
+
+	res, err := parseFinalShell(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Connections) != 2 {
+		t.Fatalf("expected 2 connections, got %d", len(res.Connections))
+	}
+	if got := len(res.Tunnels); got != 3 {
+		t.Fatalf("expected 3 tunnels (2 local + 1 remote), got %d: %+v", got, res.Tunnels)
+	}
+
+	sshID := res.Connections[0].ID
+	first := res.Tunnels[0]
+	if first.SSHConnID != sshID {
+		t.Errorf("tunnel should exit through the imported connection: %+v", first)
+	}
+	if first.Mode != session.TunnelLocal || first.ListenHost != "127.0.0.1" ||
+		first.ListenPort != 33062 || first.TargetHost != "10.0.0.5" || first.TargetPort != 3306 {
+		t.Errorf("local forward mapped wrong: %+v", first)
+	}
+	if first.Name != "db-hop 数据库" {
+		t.Errorf("tunnel name = %q, want %q", first.Name, "db-hop 数据库")
+	}
+	// Imported tunnels always come up on their own, whatever FinalShell's own
+	// forwarding_auto_reconnect flag says.
+	if !first.AutoStart || !first.AutoReconnect {
+		t.Errorf("imported tunnels must auto-start and auto-reconnect: %+v", first)
+	}
+	if res.Tunnels[1].AutoStart != true || res.Tunnels[2].AutoReconnect != true {
+		t.Errorf("every imported tunnel needs both flags: %+v", res.Tunnels[1:])
+	}
+	if first.ID == "" || first.ID == res.Tunnels[1].ID {
+		t.Errorf("tunnel ids must be unique and non-empty: %q / %q", first.ID, res.Tunnels[1].ID)
+	}
+
+	second := res.Tunnels[1]
+	if second.ListenHost != "127.0.0.1" || second.Name != "db-hop 10.0.0.6:80" {
+		t.Errorf("missing ip/name should fall back to 127.0.0.1 and the destination: %+v", second)
+	}
+
+	remote := res.Tunnels[2]
+	if remote.Mode != session.TunnelRemote || remote.ListenPort != 9000 || remote.TargetHost != "10.0.0.9" {
+		t.Errorf("remote forward mapped wrong: %+v", remote)
+	}
+
+	if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "unsupported port forward") {
+		t.Errorf("expected one skip warning for the unusable entry, got %v", res.Warnings)
 	}
 }
 

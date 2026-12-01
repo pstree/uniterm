@@ -12,9 +12,9 @@ import (
 
 // FormatFinalShell imports connections from a FinalShell conn directory (one
 // JSON pair per entry: folder.json defines groups, *_connect_config.json holds
-// connections). Passwords are FinalShell-local encrypted and cannot be
-// recovered across clients, so they are never imported — the connection is
-// created expecting the password to be filled on first connect.
+// connections). Saved passwords are encrypted per entry with a DES key that
+// travels inside the blob itself, so they are decrypted on import; a blob that
+// fails to decrypt leaves that password empty and is reported as a warning.
 const FormatFinalShell = "finalshell"
 
 // FinalShell's own JSON spells the field "conection_type" (one "n"); keep it.
@@ -37,6 +37,7 @@ type finalShellConnection struct {
 	Host           string `json:"host"`
 	Port           int    `json:"port"`
 	UserName       string `json:"user_name"`
+	Password       string `json:"password"`
 	ParentID       string `json:"parent_id"`
 	ConnectionType int    `json:"conection_type"`
 	Description    string `json:"description"`
@@ -46,6 +47,14 @@ type finalShellConnection struct {
 	Width      int  `json:"width"`
 	Height     int  `json:"height"`
 	Fullscreen bool `json:"fullscreen"`
+
+	// Saved port forwards, imported as uniterm tunnels. Raw messages keep one
+	// odd entry from failing the whole connection file; remote forwards are an
+	// id-keyed map carrying the same entry shape. Imported tunnels are created
+	// with auto-start and auto-reconnect on, so FinalShell's own
+	// forwarding_auto_reconnect flag is not consulted.
+	PortForwardingList   []json.RawMessage          `json:"port_forwarding_list"`
+	RemotePortForwarding map[string]json.RawMessage `json:"remote_port_forwarding"`
 }
 
 // finalShellState accumulates the scanned entries until conversion.
@@ -189,14 +198,26 @@ func finalShellResult(st *finalShellState) *ImportResult {
 		if name == "" {
 			name = host
 		}
+		password := ""
+		if raw := strings.TrimSpace(conn.Password); raw != "" {
+			decoded, err := finalShellDecryptPassword(raw)
+			if err != nil {
+				// A blob we cannot decrypt must not abort the whole import: keep
+				// the connection and let the user retype the password.
+				st.warns = append(st.warns, fmt.Sprintf("%s: password could not be decrypted, left empty", name))
+			} else {
+				password = decoded
+			}
+		}
 		out := session.ConnectionConfig{
-			ID:     newConnectionID(),
-			Name:   name,
-			Remark: strings.TrimSpace(conn.Description),
-			Type:   typ,
-			Host:   host,
-			Port:   port,
-			User:   user,
+			ID:       newConnectionID(),
+			Name:     name,
+			Remark:   strings.TrimSpace(conn.Description),
+			Type:     typ,
+			Host:     host,
+			Port:     port,
+			User:     user,
+			Password: password,
 		}
 		if typ == "ssh" {
 			out.AuthType = "password"
@@ -214,6 +235,10 @@ func finalShellResult(st *finalShellState) *ImportResult {
 			out.GroupId = gid
 		}
 		res.Connections = append(res.Connections, out)
+		if typ == "ssh" {
+			// Tunnels are SSH port forwards; RDP entries have no useful ones.
+			res.Tunnels = append(res.Tunnels, finalShellTunnels(st, name, out.ID, conn)...)
+		}
 	}
 	res.Warnings = st.warns
 	return res
