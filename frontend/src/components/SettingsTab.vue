@@ -1866,7 +1866,7 @@ import { DEFAULT_MCP_SETTINGS } from '../types/mcp'
 import type { MCPStatus } from '../types/mcp'
 import MCPSetupDialog from './MCPSetupDialog.vue'
 import { useTerminalThemeOptions } from '../composables/useTerminalThemeOptions'
-import { uninstallGlobalListener, installGlobalListener, formatKeyBinding, digitModifierCollides, digitModifierFlagsEqual, TAB_DEFAULT_FLAGS, PANEL_DEFAULT_FLAGS, setRebinding } from '../composables/useKeyboardShortcuts'
+import { uninstallGlobalListener, installGlobalListener, formatKeyBinding, isCtrlOnlyShortcut, digitModifierCollides, digitModifierFlagsEqual, TAB_DEFAULT_FLAGS, PANEL_DEFAULT_FLAGS, setRebinding } from '../composables/useKeyboardShortcuts'
 import AddRepoDialog from './AddRepoDialog.vue'
 import EditRepoDialog from './EditRepoDialog.vue'
 import ChangePasswordDialog from './ChangePasswordDialog.vue'
@@ -2613,14 +2613,15 @@ const shortcutCategories = computed<{ key: string; label: string; actions: Short
   {
     key: 'terminal',
     label: 'shortcut.catTerminal',
-    actions: ['focusTerminal', 'copy', 'paste', 'terminalSearch', 'zoomFontIn', 'zoomFontOut', 'toggleLineNumbers', 'toggleTimestamps', 'resetOutput', 'clearScrollback'],
+    actions: ['focusTerminal', 'copy', 'paste', 'interrupt', 'terminalSearch', 'zoomFontIn', 'zoomFontOut', 'toggleLineNumbers', 'toggleTimestamps', 'resetOutput', 'clearScrollback'],
   },
 ])
 
 function bindingDisplay(action: ShortcutAction): string {
   const b = settingsStore.settings.keyboard[action]
   if (!b) return ''
-  return formatKeyBinding(b, isMac.value)
+  // Ctrl-only actions (interrupt) stay on ⌃ on macOS instead of the Cmd mirror.
+  return formatKeyBinding(b, isMac.value, isCtrlOnlyShortcut(action))
 }
 
 function isDefaultBinding(action: ShortcutAction): boolean {

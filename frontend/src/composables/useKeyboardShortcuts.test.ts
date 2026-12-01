@@ -1,9 +1,9 @@
 import { describe, it, expect, vi } from 'vitest'
 import {
-  loadKeybindings, onGlobalKeydown, matchDigitShortcut, panelDigitShortcutsSuppressed,
+  loadKeybindings, onGlobalKeydown, onTerminalKey, matchDigitShortcut, panelDigitShortcutsSuppressed,
   tabDigitShortcutPrefix, panelDigitShortcutPrefix, formatDigitShortcut, formatKeyBinding,
   digitModifierCollides, isRebinding, setRebinding, isTabRenameShortcut,
-  matchTabCycleShortcut,
+  matchTabCycleShortcut, isCtrlOnlyShortcut,
 } from './useKeyboardShortcuts'
 import { DEFAULT_KEYBOARD } from '../types/settings'
 import type { KeyboardSettings } from '../types/settings'
@@ -263,6 +263,39 @@ describe('digit shortcut badges', () => {
   })
 })
 
+// The terminal-interrupt action defaults to plain Ctrl+C and is terminal-scoped:
+// it must never fire outside a focused terminal, and it must not mirror to Cmd
+// on macOS (Cmd+C there is copy).
+describe('useKeyboardShortcuts — terminal interrupt', () => {
+  it('defaults to Ctrl+C', () => {
+    expect(DEFAULT_KEYBOARD.interrupt).toEqual({ ctrl: true, shift: false, alt: false, key: 'c' })
+  })
+
+  it('fires only from the terminal handler, never from the global listener', () => {
+    const interrupt = vi.fn()
+    loadKeybindings(DEFAULT_KEYBOARD, { interrupt } as any)
+
+    onGlobalKeydown(fakeKey({ ctrlKey: true, key: 'c' }))
+    expect(interrupt).not.toHaveBeenCalled()
+
+    expect(onTerminalKey(fakeKey({ ctrlKey: true, key: 'c' }))).toBe(false)
+    expect(interrupt).toHaveBeenCalledTimes(1)
+  })
+
+  it('is ctrl-only: Cmd+C is left to the terminal copy path', () => {
+    const interrupt = vi.fn()
+    loadKeybindings(DEFAULT_KEYBOARD, { interrupt } as any)
+
+    expect(onTerminalKey(fakeKey({ metaKey: true, key: 'c' }))).toBe(true)
+    expect(interrupt).not.toHaveBeenCalled()
+  })
+
+  it('is marked ctrl-only so the settings UI shows ⌃C on macOS', () => {
+    expect(isCtrlOnlyShortcut('interrupt')).toBe(true)
+    expect(isCtrlOnlyShortcut('copy')).toBe(false)
+  })
+})
+
 describe('formatKeyBinding — macOS symbol display', () => {
   it('renders mac symbols for modifiers and keys on macOS, ctrl shown as ⌘ (the Cmd mirror)', () => {
     expect(formatKeyBinding({ ctrl: true, shift: true, alt: false, key: 'm' }, true)).toBe('⌘⇧M')
@@ -270,6 +303,11 @@ describe('formatKeyBinding — macOS symbol display', () => {
     expect(formatKeyBinding({ ctrl: false, shift: false, alt: true, key: '2' }, true)).toBe('⌥2')
     expect(formatKeyBinding({ ctrl: true, shift: false, alt: false, key: ',' }, true)).toBe('⌘,')
     expect(formatKeyBinding({ ctrl: true, shift: true, alt: false, key: 'enter' }, true)).toBe('⌘⇧↩')
+  })
+
+  it('renders a ctrl-only binding with ⌃ instead of the Cmd mirror', () => {
+    expect(formatKeyBinding({ ctrl: true, shift: false, alt: false, key: 'c' }, true, true)).toBe('⌃C')
+    expect(formatKeyBinding({ ctrl: true, shift: false, alt: false, key: 'c' }, true)).toBe('⌘C')
   })
 
   it('capitalizes key names on Windows/Linux', () => {

@@ -211,6 +211,7 @@ export type ShortcutAction =
   | 'openSettings'
   | 'copy'
   | 'paste'
+  | 'interrupt'         // 终端内中断：向当前终端发送 ^C（SIGINT），仅终端聚焦时生效
   | 'toggleLineNumbers'
   | 'toggleTimestamps'
   | 'zoomFontIn'
@@ -271,6 +272,7 @@ export const SHORTCUT_LABELS: Record<ShortcutAction, string> = {
   openSettings: 'shortcut.openSettings',
   copy: 'shortcut.copy',
   paste: 'shortcut.paste',
+  interrupt: 'shortcut.interrupt',
   toggleLineNumbers: 'shortcut.toggleLineNumbers',
   toggleTimestamps: 'shortcut.toggleTimestamps',
   zoomFontIn: 'shortcut.zoomFontIn',
@@ -304,6 +306,9 @@ export const DEFAULT_KEYBOARD: KeyboardSettings = {
   openSettings: { ctrl: true, shift: false, alt: false, key: ',' },
   copy: { ctrl: true, shift: true, alt: false, key: 'c' },
   paste: { ctrl: true, shift: true, alt: false, key: 'v' },
+  // Plain Ctrl+C, terminal-scoped: the terminal receives ^C (SIGINT). Never
+  // mirrored to Cmd on macOS — Cmd+C there is copy.
+  interrupt: { ctrl: true, shift: false, alt: false, key: 'c' },
   toggleLineNumbers: { ctrl: true, shift: true, alt: false, key: 'g' },
   toggleTimestamps: { ctrl: true, shift: true, alt: false, key: 't' },
   zoomFontIn: { ctrl: true, shift: false, alt: false, key: '=' },

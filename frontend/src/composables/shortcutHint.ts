@@ -1,6 +1,6 @@
 import { useSettingsStore } from '../stores/settingsStore'
 import { isMobilePlatform } from '../utils/platform'
-import { formatKeyBinding, type ShortcutAction } from './useKeyboardShortcuts'
+import { formatKeyBinding, isCtrlOnlyShortcut, type ShortcutAction } from './useKeyboardShortcuts'
 
 // " (Ctrl+Shift+K)" suffix for a shortcut action's tooltip, '' when the
 // action is unbound or on mobile (no hardware keyboard — the hint would be
@@ -10,7 +10,7 @@ export function shortcutSuffix(action: ShortcutAction): string {
   if (isMobilePlatform()) return ''
   const b = useSettingsStore().settings.keyboard[action]
   if (!b) return ''
-  const key = formatKeyBinding(b, /Mac|iPhone|iPad/.test(navigator.userAgent))
+  const key = formatKeyBinding(b, /Mac|iPhone|iPad/.test(navigator.userAgent), isCtrlOnlyShortcut(action))
   return key ? ` (${key})` : ''
 }
 

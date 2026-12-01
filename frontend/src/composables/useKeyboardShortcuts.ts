@@ -64,14 +64,17 @@ function keyLabel(key: string): string {
  * mac symbols concatenated without separators on macOS (⌃⇧M), words joined
  * with '+' elsewhere (Ctrl+Shift+M). An empty `key` (modifier-only bindings
  * of the digit settings rows) renders just the modifiers.
+ *
+ * `ctrlOnly` renders Ctrl as ⌃ instead of the Cmd mirror, for the actions that
+ * deliberately skip the ctrl→Cmd registration (see CTRL_ONLY_ACTIONS).
  */
-export function formatKeyBinding(b: KeyBinding, isMac: boolean): string {
+export function formatKeyBinding(b: KeyBinding, isMac: boolean, ctrlOnly = false): string {
   if (!b) return ''
   if (isMac) {
     let s = ''
     // ctrl combos fire on Cmd on macOS (the physical Ctrl works too), so
-    // display the natural Cmd symbol.
-    if (b.ctrl) s += '⌘'
+    // display the natural Cmd symbol — except for ctrlOnly actions.
+    if (b.ctrl) s += ctrlOnly ? '⌃' : '⌘'
     if (b.alt) s += '⌥'
     if (b.shift) s += '⇧'
     return s + macKeyLabel(b.key)
@@ -114,7 +117,16 @@ const terminalShortcutMap = new Map<string, () => void>()
 const actionKeyMap = new Map<ShortcutAction, string>()
 
 // Actions that should only take effect while a terminal session is focused.
-const TERMINAL_SCOPED_ACTIONS: ShortcutAction[] = ['copy', 'paste']
+const TERMINAL_SCOPED_ACTIONS: ShortcutAction[] = ['copy', 'paste', 'interrupt']
+
+// Actions whose Ctrl combo must not answer to Cmd on macOS: Cmd+C is the
+// platform's own copy (and the terminal's hardcoded one), so mirroring the
+// Ctrl+C interrupt onto it would hijack clipboard copy.
+const CTRL_ONLY_ACTIONS: ShortcutAction[] = ['interrupt']
+
+export function isCtrlOnlyShortcut(action: ShortcutAction): boolean {
+  return CTRL_ONLY_ACTIONS.includes(action)
+}
 
 export function loadKeybindings(
   bindings: KeyboardSettings,
@@ -131,7 +143,7 @@ export function loadKeybindings(
       const target = TERMINAL_SCOPED_ACTIONS.includes(action) ? terminalShortcutMap : shortcutMap
       target.set(key, handler)
       // macOS: ctrl combos also answer to Cmd.
-      if (b.ctrl) {
+      if (b.ctrl && !CTRL_ONLY_ACTIONS.includes(action)) {
         target.set(key.replace(/^ctrl\+/, 'meta+'), handler)
       }
       actionKeyMap.set(action, key)

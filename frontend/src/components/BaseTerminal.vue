@@ -370,6 +370,7 @@ let onRecordList: ((e: Event) => void) | null = null
 let onSendRz: ((e: Event) => void) | null = null
 let onTerminalCopy: ((e: Event) => void) | null = null
 let onTerminalPaste: ((e: Event) => void) | null = null
+let onTerminalInterrupt: ((e: Event) => void) | null = null
 let onVisibilityChange: (() => void) | null = null
 
 // Reset xterm's internal IME composition state. Two variants:
@@ -2006,6 +2007,17 @@ onMounted(() => {
   }
   window.addEventListener('terminal:paste', onTerminalPaste)
 
+  // Configurable "interrupt" shortcut (Ctrl+C by default). Fed through xterm's
+  // input stream so broadcast, backspace translation and zmodem handling all
+  // see it exactly like a typed Ctrl+C.
+  onTerminalInterrupt = (e: Event) => {
+    if (!isActive.value) return
+    const detail = (e as CustomEvent).detail
+    if (detail?.panelId && detail.panelId !== props.panelId) return
+    terminal?.input('\x03')
+  }
+  window.addEventListener('terminal:interrupt', onTerminalInterrupt)
+
   bindListeners()
 
   // When the browser tab/page becomes hidden (user switches to another app
@@ -2457,6 +2469,7 @@ onUnmounted(() => {
   if (onSendRz) window.removeEventListener('terminal:send-rz', onSendRz)
   if (onTerminalCopy) window.removeEventListener('terminal:copy', onTerminalCopy)
   if (onTerminalPaste) window.removeEventListener('terminal:paste', onTerminalPaste)
+  if (onTerminalInterrupt) window.removeEventListener('terminal:interrupt', onTerminalInterrupt)
   if (onVisibilityChange) document.removeEventListener('visibilitychange', onVisibilityChange)
   onVisibilityChange = null
   suggestions.close()

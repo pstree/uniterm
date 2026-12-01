@@ -23,8 +23,8 @@ import (
 	"github.com/ys-ll/uniterm/backend/netscan"
 	"github.com/ys-ll/uniterm/backend/packetcap"
 	"github.com/ys-ll/uniterm/backend/platform"
-	"github.com/ys-ll/uniterm/backend/session"
 	"github.com/ys-ll/uniterm/backend/serverpolicy"
+	"github.com/ys-ll/uniterm/backend/session"
 	"github.com/ys-ll/uniterm/backend/store"
 	"github.com/ys-ll/uniterm/backend/sync"
 	"github.com/ys-ll/uniterm/backend/update"
@@ -64,11 +64,11 @@ type App struct {
 	// already-quitting closes pass through to the default close handler.
 	quitting atomic.Bool
 	// Launch / deep-link state (issue #1571).
-	startHidden     bool
-	forceStartMCP   bool
-	deepLinkMu      stdsync.Mutex
-	deepLinkReady   bool
-	pendingDeepLink *DeepLinkAction
+	startHidden          bool
+	forceStartMCP        bool
+	deepLinkMu           stdsync.Mutex
+	deepLinkReady        bool
+	pendingDeepLink      *DeepLinkAction
 	connectionStore      *store.ConnectionStore
 	aiSessionStore       *store.AISessionStore
 	settingsStore        *store.SettingsStore
@@ -192,10 +192,10 @@ type App struct {
 	// sessionLogAutoStart, when true, starts the log of the first
 	// session on every panel automatically (global default; the
 	// per-connection LogOnConnect still applies independently).
-	customLogDir          string
-	sessionLogFilename    string
-	sessionLogAutoStart   bool
-	sessionLogSettingsMu  stdsync.RWMutex
+	customLogDir         string
+	sessionLogFilename   string
+	sessionLogAutoStart  bool
+	sessionLogSettingsMu stdsync.RWMutex
 
 	// errCh accumulates non-fatal init failures during startup() so the
 	// frontend can surface them (see StartupError / "app:startup-error"
@@ -1210,9 +1210,10 @@ func (a *App) ParseImportFile(format, srcPath, password string) (*importer.Impor
 }
 
 // ApplyImport merges parsed connections into the existing store and saves,
-// reusing existing groups by path. The saved result is broadcast via the
-// existing store:connections:changed event.
-func (a *App) ApplyImport(data session.ConnectionStoreData) error {
+// reusing existing groups by path. Tunnels parsed from the same source are
+// appended to tunnels.json. Both results are broadcast via the existing
+// store:connections:changed / store:tunnels:changed events.
+func (a *App) ApplyImport(data session.ConnectionStoreData, tunnels []session.Tunnel) error {
 	if a.connectionStore == nil {
 		return fmt.Errorf("connection store not initialized")
 	}
@@ -1221,7 +1222,65 @@ func (a *App) ApplyImport(data session.ConnectionStoreData) error {
 		return err
 	}
 	merged := importer.MergeImported(existing, data)
-	return a.SaveConnections(merged)
+	if err := a.SaveConnections(merged); err != nil {
+		return err
+	}
+	return a.appendImportedTunnels(tunnels)
+}
+
+// appendImportedTunnels adds imported tunnel definitions to the tunnel store.
+// An identical tunnel already on disk is skipped rather than duplicated.
+// Importers set AutoStart/AutoReconnect on the definitions they emit, and
+// autoStartTunnels brings them up on the next launch (the current session only
+// persists them — no forward is dialed from here).
+func (a *App) appendImportedTunnels(tunnels []session.Tunnel) error {
+	if len(tunnels) == 0 {
+		return nil
+	}
+	if a.tunnelStore == nil {
+		return fmt.Errorf("tunnel store not initialized")
+	}
+	current, err := a.tunnelStore.Load()
+	if err != nil {
+		return err
+	}
+	seen := make(map[string]bool, len(current.Tunnels))
+	sortOrder := 0
+	for _, t := range current.Tunnels {
+		seen[tunnelKey(t)] = true
+		if t.SortOrder >= sortOrder {
+			sortOrder = t.SortOrder + 1
+		}
+	}
+	added := 0
+	for _, t := range tunnels {
+		key := tunnelKey(t)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		t.SortOrder = sortOrder
+		sortOrder++
+		current.Tunnels = append(current.Tunnels, t)
+		added++
+	}
+	if added == 0 {
+		return nil
+	}
+	if err := a.tunnelStore.Save(current); err != nil {
+		return err
+	}
+	a.emit("store:tunnels:changed", current)
+	return nil
+}
+
+// tunnelKey identifies a tunnel definition for import dedup: two tunnels with
+// the same exit connection, mode, listening side and destination are the same.
+func tunnelKey(t session.Tunnel) string {
+	return strings.Join([]string{
+		t.SSHConnID, string(t.Mode), t.ListenHost, strconv.Itoa(t.ListenPort),
+		t.TargetHost, strconv.Itoa(t.TargetPort),
+	}, "|")
 }
 
 // TunnelStore methods
@@ -3478,6 +3537,7 @@ func (a *App) FirewallListRules(connID, user, password string) ([]firewall.PortR
 	}
 	return a.firewallManager.ListRules(r)
 }
+
 // autotestUpdate drives the full update pipeline (check → download → verify →
 // apply → restart) unattended. It is inert unless UNITERM_UPDATE_AUTOTEST=1;
 // combine with UNITERM_UPDATE_API_BASE pointing at a local release server to
@@ -3535,6 +3595,7 @@ func (a *App) autotestUpdate() {
 	relaunchPending.Store(true)
 	a.app.Quit()
 }
+
 // TestConnection returns a short human-readable description on success, or a
 // readable error (never echoing the password) on failure.
 func (a *App) TestConnection(config session.ConnectionConfig) (string, error) {
