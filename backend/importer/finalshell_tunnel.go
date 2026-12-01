@@ -22,9 +22,9 @@ import (
 // type 100 is the local-forward kind current builds write; remote forwards use
 // the same entry shape, keyed by id, in remote_port_forwarding.
 //
-// Imported tunnels switch on immediately (auto-start + auto-reconnect): a
-// forward the user saved in FinalShell is expected to be up, and an imported
-// tunnel sitting at "stopped" reads as lost configuration.
+// Imported tunnels are created stopped (auto-start and auto-reconnect off): an
+// import must not silently open listeners or reach out through the imported
+// connection. The user starts the forwards they actually want.
 const (
 	finalShellForwardLocal = 100
 	// Older 3.x exports omit the type; treat a missing one as local.
@@ -77,8 +77,8 @@ func finalShellTunnels(st *finalShellState, connName, connID string, conn finalS
 			ListenPort:    f.ListenPort,
 			TargetHost:    targetHost,
 			TargetPort:    f.TargetPort,
-			AutoStart:     true,
-			AutoReconnect: true,
+			AutoStart:     false,
+			AutoReconnect: false,
 		})
 	}
 	for _, raw := range conn.PortForwardingList {
