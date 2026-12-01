@@ -209,13 +209,11 @@ func TestFinalShellImportsPortForwards(t *testing.T) {
 	if first.Name != "db-hop 数据库" {
 		t.Errorf("tunnel name = %q, want %q", first.Name, "db-hop 数据库")
 	}
-	// Imported tunnels always come up on their own, whatever FinalShell's own
-	// forwarding_auto_reconnect flag says.
-	if !first.AutoStart || !first.AutoReconnect {
-		t.Errorf("imported tunnels must auto-start and auto-reconnect: %+v", first)
-	}
-	if res.Tunnels[1].AutoStart != true || res.Tunnels[2].AutoReconnect != true {
-		t.Errorf("every imported tunnel needs both flags: %+v", res.Tunnels[1:])
+	// Imported tunnels stay stopped: no auto-start, no auto-reconnect.
+	for _, tn := range res.Tunnels {
+		if tn.AutoStart || tn.AutoReconnect {
+			t.Errorf("imported tunnels must not auto-start or auto-reconnect: %+v", tn)
+		}
 	}
 	if first.ID == "" || first.ID == res.Tunnels[1].ID {
 		t.Errorf("tunnel ids must be unique and non-empty: %q / %q", first.ID, res.Tunnels[1].ID)
