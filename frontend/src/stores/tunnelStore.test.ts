@@ -177,3 +177,31 @@ describe('tunnel lifecycle', () => {
     expect(backend.SaveTunnels).not.toHaveBeenCalled()
   })
 })
+
+describe('tunnel connection filter', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.resetAllMocks()
+    backend.LoadTunnels.mockResolvedValue({ groups: [], tunnels: [tunnel] })
+    backend.ListTunnelStates.mockResolvedValue([])
+    onEvent.mockReturnValue(() => {})
+  })
+
+  it('remembers and clears the filtered connection', async () => {
+    const store = useTunnelStore()
+    await store.load()
+    expect(store.filterConnId).toBeNull()
+    store.setFilterConnId('ssh')
+    expect(store.filterConnId).toBe('ssh')
+    store.setFilterConnId(null)
+    expect(store.filterConnId).toBeNull()
+  })
+
+  it('drops the filtered connection on dispose', async () => {
+    const store = useTunnelStore()
+    await store.load()
+    store.setFilterConnId('ssh')
+    store.dispose()
+    expect(store.filterConnId).toBeNull()
+  })
+})

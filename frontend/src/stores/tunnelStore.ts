@@ -64,6 +64,10 @@ export const useTunnelStore = defineStore('tunnels', () => {
   const tunnels = ref<Tunnel[]>([])
   const states = ref<Record<string, TunnelState>>({})
   const loaded = ref(false)
+  // Tunnel panel's connection filter: written only from explicit gestures (see
+  // SidebarPanels.syncTunnelFilter). The list's automatic first-row selection
+  // must never set it, or the panel would hide most tunnels right at startup.
+  const filterConnId = ref<string | null>(null)
   const requests = new Map<string, symbol>()
   let loading: Promise<void> | undefined
   let loadGeneration = 0
@@ -139,6 +143,7 @@ export const useTunnelStore = defineStore('tunnels', () => {
     loadGeneration++
     loading = undefined
     loaded.value = false
+    filterConnId.value = null
     unsubTunnelState?.()
     unsubTunnelState = null
     unsubTunnelsChanged?.()
@@ -179,6 +184,11 @@ export const useTunnelStore = defineStore('tunnels', () => {
   function statusTitle(id: string): string {
     const error = states.value[id]?.error
     return error ? `${statusLabel(id)}: ${error}` : statusLabel(id)
+  }
+
+  // null clears the filter (show every tunnel again).
+  function setFilterConnId(id: string | null) {
+    filterConnId.value = id
   }
 
   function addTunnel(t: Omit<Tunnel, 'id' | 'sortOrder'>): Tunnel {
@@ -276,8 +286,8 @@ export const useTunnelStore = defineStore('tunnels', () => {
   }
 
   return {
-    groups, tunnels, states, loaded,
-    load, save, statusOf, isActive, statusLabel, statusTitle,
+    groups, tunnels, states, loaded, filterConnId,
+    load, save, statusOf, isActive, statusLabel, statusTitle, setFilterConnId,
     addTunnel, updateTunnel, deleteTunnel, getTunnelsByGroup,
     addGroup, renameGroup, deleteGroup,
     start, stop,

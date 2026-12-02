@@ -150,6 +150,8 @@ const props = defineProps<{
   modelValue: boolean
   editingId?: string
   initialGroupId?: string
+  // 从连接右键「新建隧道」进入时预选这条 SSH 连接。
+  initialSshConnId?: string
 }>()
 
 const emit = defineEmits<{ 'update:modelValue': [v: boolean] }>()
@@ -214,7 +216,7 @@ watch(visible, (v) => {
       })
     }
   } else {
-    Object.assign(form, blankForm(), { groupId: props.initialGroupId })
+    Object.assign(form, blankForm(), { groupId: props.initialGroupId, sshConnId: props.initialSshConnId || '' })
   }
 })
 

@@ -10,6 +10,8 @@
     <MenuItem v-if="config?.type === 'ssh' && connectFileMenuKey(config)" @click="onConnectClick($event, 'file')">{{ t(connectFileMenuKey(config)) }}</MenuItem>
     <MenuItem v-if="config?.type === 'wsl'" @click="onConnectClick($event, 'wsl-file')">{{ t('sidebar.connectWslFile') }}</MenuItem>
     <MenuItem v-if="config?.type === 'ssh'" @click="onConnectClick($event, 'monitor')">{{ t('sidebar.connectMonitor') }}</MenuItem>
+    <!-- 新建绑定该 SSH 连接的隧道；入口只由侧栏开启（起始页不显示） -->
+    <MenuItem v-if="showTunnelItem" @click="onNewTunnel">{{ t('tunnels.addTunnel') }}</MenuItem>
     <!-- Launch the OS-native mstsc client instead of the built-in RDP one (#1520). -->
     <MenuItem v-if="config?.type === 'rdp' && isWindows" @click="onLaunchMstsc">{{ t('sidebar.openInMstsc') }}</MenuItem>
     <MenuItem v-if="config && canLocate" @click="locateSession">{{ t('sidebar.locateSession') }}</MenuItem>
@@ -54,6 +56,7 @@ import TotpCodeDialog from './TotpCodeDialog.vue'
 import type { ConnectionConfig } from '../types/session'
 import { CONNECTION_TYPES } from '../utils/connectionTypes'
 import { connectFileMenuKey } from '../utils/fileTransferUtils'
+import { canCreateTunnel } from '../utils/tunnelDisplay'
 import { useI18n } from '../i18n'
 import { useFavoriteStore } from '../stores/favoriteStore'
 import { usePanelStore } from '../stores/panelStore'
@@ -73,11 +76,14 @@ const props = defineProps<{
   // Action targets: the resolved selection, guaranteed to include `config`.
   targets: ConnectionConfig[]
   visible: boolean
+  // 侧栏连接列表开启：显示「新建隧道」（单选 SSH 时）。
+  newTunnelAction?: boolean
 }>()
 
 const emit = defineEmits<{
   (e: 'update:visible', v: boolean): void
   (e: 'connect', targets: ConnectionConfig[], kind: ConnectKind | undefined, event?: MouseEvent): void
+  (e: 'newTunnel', config: ConnectionConfig): void
   (e: 'connectToWorkspace', targets: ConnectionConfig[], workspaceId: string): void
   (e: 'createWorkspace', targets: ConnectionConfig[]): void
   (e: 'edit', config: ConnectionConfig): void
@@ -135,6 +141,9 @@ const canLocate = computed(() => {
 
 const isFavorite = computed(() => (props.config ? favoriteStore.isFavorite(props.config.id) : false))
 
+// 「新建隧道」只对单个选中的 SSH 连接有意义。
+const showTunnelItem = computed(() => !!props.newTunnelAction && canCreateTunnel(props.targets))
+
 // Batch execute: shown when ≥ 2 selected hosts are SSH or local (the only
 // types BatchExecuteDialog supports). Non-supported types are filtered by the
 // dialog itself, but we gate the menu item here so it only appears when it
@@ -188,6 +197,12 @@ async function onLaunchMstsc() {
   } catch (err) {
     ElMessage.error(String(err))
   }
+}
+
+function onNewTunnel() {
+  close()
+  const c = props.config
+  if (c) emit('newTunnel', c)
 }
 
 function onConnectToWorkspace(workspaceId: string) {

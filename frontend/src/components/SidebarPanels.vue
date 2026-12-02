@@ -357,6 +357,8 @@
     <ExportDialog v-model:visible="showExportDialog" />
     <ImportDialog v-model:visible="showImportDialog" />
     <CustomThemeEditor v-model="themeEditorVisible" :source-theme-id="themeEditorSourceId" />
+    <!-- 连接右键「新建隧道」：与设置页、隧道面板的实例同源，共用 tunnelStore -->
+    <TunnelEditDialog v-model="newTunnelDialogVisible" :initial-ssh-conn-id="newTunnelConnId" />
 
     <!-- Connection context menu -->
     <ConnectionContextMenu
@@ -364,6 +366,8 @@
       :config="selectedConn"
       :targets="ctxTargets"
       v-model:visible="menuVisible"
+      :new-tunnel-action="!webServerMode"
+      @new-tunnel="onCtxNewTunnel"
       @connect="onCtxConnect"
       @connect-to-workspace="onCtxConnectToWorkspace"
       @create-workspace="onCtxCreateWorkspace"
@@ -468,6 +472,8 @@ import { useLocalStateStore } from '../stores/localStateStore'
 import { useUiLayoutStore } from '../stores/uiLayoutStore'
 import type { SidebarView } from '../stores/uiLayoutStore'
 import { isWebServerMode } from '../services/webSftpBridge'
+import { useTunnelStore } from '../stores/tunnelStore'
+import TunnelEditDialog from './TunnelEditDialog.vue'
 
 const emit = defineEmits(['connect', 'connectToWorkspace', 'createWorkspace', 'connectOnly', 'openNetscan', 'openSettings'])
 const connectionStore = useConnectionStore()
@@ -483,6 +489,7 @@ const showHostRowButtons = computed(() => settingsStore.settings.hostListMenuSty
 const panelStore = usePanelStore()
 const tabStore = useTabStore()
 const companionStore = useCompanionStore()
+const tunnelStore = useTunnelStore()
 const { t } = useI18n()
 const isMacPlatform = /Mac|iPhone|iPad/.test(navigator.userAgent)
 // Connection ids that currently have an open panel/session (panel.config.id),
@@ -898,12 +905,14 @@ function onListKeydown(e: KeyboardEvent) {
     const nextIdx = idx >= 0 && idx < ids.length - 1 ? idx + 1 : 0
     focusedId.value = ids[nextIdx]
     selectedIds.value = new Set([ids[nextIdx]])
+    syncTunnelFilter([...selectedIds.value])
     scrollActiveIntoView()
   } else if (e.key === 'ArrowUp') {
     e.preventDefault()
     const prevIdx = idx > 0 ? idx - 1 : ids.length - 1
     focusedId.value = ids[prevIdx]
     selectedIds.value = new Set([ids[prevIdx]])
+    syncTunnelFilter([...selectedIds.value])
     scrollActiveIntoView()
   } else if (e.key === 'Enter') {
     e.preventDefault()
@@ -912,6 +921,7 @@ function onListKeydown(e: KeyboardEvent) {
       return
     }
     const ids = getSelectedConnectionIds()
+    syncTunnelFilter(ids)
     if (ids.length > 0) {
       for (const id of ids) {
         const c = connectionStore.connections.find(c => c.id === id)
@@ -1118,6 +1128,7 @@ function onItemClick(e: MouseEvent, conn: ConnectionConfig) {
     selectedIds.value = new Set([conn.id])
     lastClickId.value = conn.id
   }
+  syncTunnelFilter([...selectedIds.value])
 }
 
 // ── Locate a connection from the tab context menu ──
@@ -1152,6 +1163,7 @@ async function locateConnectionById(id: string) {
   lastClickId.value = conn.id
   selectedConn.value = conn
   selectedIds.value = new Set([conn.id])
+  syncTunnelFilter([conn.id])
 
   await nextTick()
   await nextTick()
@@ -1165,6 +1177,9 @@ function onLocateConnection(e: Event) {
 }
 
 function onItemDblClick(conn: ConnectionConfig) {
+  // Keep the tunnel filter on this host: the row stays the one the user just
+  // acted on even though the selection itself is cleared for the connect.
+  syncTunnelFilter([conn.id])
   selectedIds.value = new Set()
   emit('connect', conn)
 }
@@ -1196,6 +1211,7 @@ function onContextMenu(e: MouseEvent, conn: ConnectionConfig) {
     selectedIds.value = new Set([conn.id])
     focusedId.value = conn.id
   }
+  syncTunnelFilter([...selectedIds.value])
   menuRef.value?.openAt(e.clientX, e.clientY)
 }
 
@@ -1207,6 +1223,7 @@ function onConnMoreClick(e: MouseEvent, conn: ConnectionConfig) {
     selectedIds.value = new Set([conn.id])
     focusedId.value = conn.id
   }
+  syncTunnelFilter([...selectedIds.value])
   menuRef.value?.openAt(rect.right + 4, rect.top)
 }
 
@@ -1258,6 +1275,24 @@ function onCtxConnectToWorkspace(targets: ConnectionConfig[], workspaceId: strin
 
 function onCtxCreateWorkspace(targets: ConnectionConfig[]) {
   emit('createWorkspace', targets)
+}
+
+// 隧道面板的过滤连接：只有显式手势会写；选中必须是单个 SSH 连接，否则恢复全量。
+// 列表加载时的自动选中（filteredGrouped 的 immediate watch）特意不调用它。
+function syncTunnelFilter(ids: string[]) {
+  const conn = ids.length === 1 ? connectionStore.connections.find(c => c.id === ids[0]) : undefined
+  tunnelStore.setFilterConnId(conn?.type === 'ssh' ? conn.id : null)
+}
+
+const newTunnelDialogVisible = ref(false)
+const newTunnelConnId = ref<string | undefined>(undefined)
+
+// 右键「新建隧道」：先把隧道面板切到前台并过滤到该连接，保存后新行立即可见。
+function onCtxNewTunnel(conn: ConnectionConfig) {
+  tunnelStore.setFilterConnId(conn.id)
+  setActiveViewForDock('tunnels')
+  newTunnelConnId.value = conn.id
+  newTunnelDialogVisible.value = true
 }
 
 function onCtxDelete(targets: ConnectionConfig[]) {

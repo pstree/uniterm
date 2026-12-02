@@ -13,6 +13,16 @@
       </button>
     </div>
 
+    <!-- 当前连接过滤条：连接被删除时 filterConn 为空，这里与列表一起恢复全量 -->
+    <div v-if="filterConn" class="tn-filter-bar">
+      <span class="tn-filter-text" :title="t('tunnels.filteredBy', { name: filterConn.name })">
+        {{ t('tunnels.filteredBy', { name: filterConn.name }) }}
+      </span>
+      <button class="tn-filter-clear" :title="t('tunnels.showAllTunnels')" @click="store.setFilterConnId(null)">
+        <X :size="'0.75rem'" />
+      </button>
+    </div>
+
     <!-- Flat list (grouping lives in the Settings page's data model only;
          the sidebar shows every tunnel in sortOrder) -->
     <div class="tn-list">
@@ -26,10 +36,17 @@
       >
         <span class="tn-status" :title="store.statusTitle(tn.id)"></span>
         <div class="tn-item-content">
-          <div class="tn-item-name">{{ tn.name }}</div>
-          <div class="tn-item-meta">
+          <div class="tn-item-head">
+            <div class="tn-item-name">{{ tn.name }}</div>
             <span class="tn-badge" :class="tn.mode">{{ t(`tunnels.mode.${tn.mode}`) }}</span>
-            <span class="tn-port">:{{ effPort(tn) }}</span>
+          </div>
+          <div class="tn-addr">
+            <span class="tn-addr-label">{{ t('tunnels.localAddr') }}</span>
+            <span class="tn-addr-value" :title="endpointsOf(tn).local">{{ endpointsOf(tn).local }}</span>
+          </div>
+          <div v-if="endpointsOf(tn).remote" class="tn-addr">
+            <span class="tn-addr-label">{{ t('tunnels.remoteAddr') }}</span>
+            <span class="tn-addr-value" :title="endpointsOf(tn).remote || ''">{{ endpointsOf(tn).remote }}</span>
           </div>
           <div v-if="statusOf(tn) === 'connecting' || statusOf(tn) === 'reconnecting'" class="tn-pending-label" :title="store.statusTitle(tn.id)">{{ store.statusLabel(tn.id) }}</div>
         </div>
@@ -44,6 +61,7 @@
       </div>
 
       <div v-if="store.tunnels.length === 0" class="tn-empty">{{ t('tunnels.empty') }}</div>
+      <div v-else-if="filterConn && connTunnels.length === 0" class="tn-empty">{{ t('tunnels.emptyForConn') }}</div>
     </div>
 
     <!-- Row context menu -->
@@ -63,17 +81,18 @@
       </template>
     </Menu>
 
-    <TunnelEditDialog v-model="editDialogVisible" :editing-id="editingTunnelId" />
+    <TunnelEditDialog v-model="editDialogVisible" :editing-id="editingTunnelId" :initial-ssh-conn-id="newTunnelSshConnId" />
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
-import { Plus, Play, Square } from '@lucide/vue'
+import { Plus, Play, Square, X } from '@lucide/vue'
 import { useTunnelStore, type Tunnel } from '../stores/tunnelStore'
 import { useConnectionStore } from '../stores/connectionStore'
 import { useI18n } from '../i18n'
 import { useTunnelCredentials } from '../composables/useTunnelCredentials'
+import { tunnelEndpoints } from '../utils/tunnelDisplay'
 import TunnelEditDialog from './TunnelEditDialog.vue'
 import Menu from './Menu.vue'
 import MenuItem from './MenuItem.vue'
@@ -92,12 +111,23 @@ const selectedTunnel = ref<Tunnel | null>(null)
 
 const editDialogVisible = ref(false)
 const editingTunnelId = ref<string | undefined>(undefined)
+const newTunnelSshConnId = ref<string | undefined>(undefined)
 
-const visibleTunnels = computed(() =>
-  [...store.tunnels]
-    .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0))
-    .filter(matchesSearch)
+// Filtered connection already gone (deleted in another window / this one):
+// treat as no filter so the list falls back to everything instead of staying
+// stuck on an empty filtered view.
+const filterConn = computed(() =>
+  store.filterConnId ? connectionStore.connections.find(c => c.id === store.filterConnId) : undefined,
 )
+
+// Tunnels inside the current connection scope (before the search filter) —
+// the empty state uses it to tell "none at all" from "none matching search".
+const connTunnels = computed(() => {
+  const all = [...store.tunnels].sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0))
+  return filterConn.value ? all.filter(tn => tn.sshConnId === filterConn.value!.id) : all
+})
+
+const visibleTunnels = computed(() => connTunnels.value.filter(matchesSearch))
 
 onMounted(async () => {
   await store.load()
@@ -111,7 +141,7 @@ function matchesSearch(tn: Tunnel): boolean {
 
 const statusOf = (tn: Tunnel) => store.statusOf(tn.id)
 const selectedActive = computed(() => !!selectedTunnel.value && store.isActive(selectedTunnel.value.id))
-const effPort = (tn: Tunnel) => store.states[tn.id]?.localPort || tn.listenPort
+const endpointsOf = (tn: Tunnel) => tunnelEndpoints(tn, store.states[tn.id]?.localPort)
 
 async function toggleRun(tn: Tunnel) {
   // Errors toast from the tunnel:state listener in the tunnel store, which
@@ -142,6 +172,8 @@ function editTunnel(id: string) {
 
 function addTunnel() {
   editingTunnelId.value = undefined
+  // While filtered, pre-pick the connection so the new tunnel lands in view.
+  newTunnelSshConnId.value = filterConn.value?.id
   editDialogVisible.value = true
 }
 
@@ -157,6 +189,10 @@ function doDeleteTunnel(tn: Tunnel) {
 .tn-search-input { flex: 1; min-width: 0; }
 .tn-icon-btn { width: 1.625rem; height: 1.625rem; display: flex; align-items: center; justify-content: center; border: none; border-radius: var(--radius-sm); background: transparent; color: var(--text-muted); flex-shrink: 0; }
 .tn-icon-btn:hover { color: var(--text-primary); background: var(--bg-hover); }
+.tn-filter-bar { display: flex; align-items: center; gap: 0.25rem; margin: 0 0.5rem 0.25rem; padding: 0.1875rem 0.25rem 0.1875rem 0.5rem; border-radius: var(--radius-sm); background: var(--accent-subtle); flex-shrink: 0; }
+.tn-filter-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.6875rem; color: var(--text-secondary); }
+.tn-filter-clear { display: inline-flex; align-items: center; justify-content: center; width: 1.125rem; height: 1.125rem; border: none; border-radius: var(--radius-sm); background: transparent; color: var(--text-muted); flex-shrink: 0; }
+.tn-filter-clear:hover { background: var(--bg-hover); color: var(--text-primary); }
 .tn-list { flex: 1; overflow-y: auto; padding: 0 0.5rem 0.5rem; }
 .tn-item { display: flex; align-items: center; gap: 0.625rem; padding: 0.4375rem 0.375rem; min-height: 2.5rem; border-radius: var(--radius-sm); margin: 1px 0; user-select: none; }
 .tn-item:hover { background: var(--bg-hover); }
@@ -167,12 +203,16 @@ function doDeleteTunnel(tn: Tunnel) {
 .tn-pending-label { margin-top: 0.125rem; color: var(--warning, #e0a54b); font-size: 0.6875rem; }
 .tn-item-content { flex: 1; min-width: 0; }
 .tn-item-name { font-size: 0.75rem; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tn-item-meta { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.125rem; }
+.tn-item-head { display: flex; align-items: center; gap: 0.375rem; min-width: 0; }
+.tn-item-head .tn-item-name { flex: 1; min-width: 0; }
+.tn-item-head .tn-badge { flex-shrink: 0; }
+.tn-addr { display: flex; align-items: center; gap: 0.375rem; margin-top: 0.125rem; min-width: 0; }
+.tn-addr-label { width: 1.75rem; flex-shrink: 0; font-size: 0.625rem; color: var(--text-disabled); }
+.tn-addr-value { min-width: 0; font-size: 0.6875rem; color: var(--text-muted); font-family: var(--font-mono, monospace); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tn-badge { font-size: 0.625rem; font-weight: 600; padding: 0 0.3125rem; border-radius: var(--radius-sm); background: var(--bg-active, rgba(255,255,255,.06)); color: var(--text-muted); }
 .tn-badge.local { color: #8fb6ff; }
 .tn-badge.remote { color: #e0a54b; }
 .tn-badge.dynamic { color: #24c08a; }
-.tn-port { font-size: 0.6875rem; color: var(--text-muted); font-family: var(--font-mono, monospace); }
 .tn-run-btn { width: 1.5rem; height: 1.5rem; display: inline-flex; align-items: center; justify-content: center; border: none; border-radius: var(--radius-sm); background: transparent; color: var(--text-muted); flex-shrink: 0; }
 .tn-item.active .tn-run-btn { color: var(--error, #e5604d); }
 .tn-item:not(.active) .tn-run-btn { color: var(--success, #24c08a); }
