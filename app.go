@@ -12,6 +12,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 	"github.com/ys-ll/uniterm/backend/container"
+	backendCopilot "github.com/ys-ll/uniterm/backend/copilot"
 	"github.com/ys-ll/uniterm/backend/credentials"
 	"github.com/ys-ll/uniterm/backend/firewall"
 	"github.com/ys-ll/uniterm/backend/importer"
@@ -25,6 +26,7 @@ import (
 	"github.com/ys-ll/uniterm/backend/platform"
 	"github.com/ys-ll/uniterm/backend/serverpolicy"
 	"github.com/ys-ll/uniterm/backend/session"
+	"github.com/ys-ll/uniterm/backend/siwc"
 	"github.com/ys-ll/uniterm/backend/store"
 	"github.com/ys-ll/uniterm/backend/sync"
 	"github.com/ys-ll/uniterm/backend/update"
@@ -138,6 +140,18 @@ type App struct {
 	// calls reuse the keep-alive pool and skip the TCP+TLS handshake.
 	httpClient     *http.Client
 	httpClientOnce stdsync.Once
+
+	// ChatGPT plan credentials stay in the OS keychain and are only read by
+	// backend inference/model-list calls; no token is exposed to the renderer.
+	chatGPTOnce       stdsync.Once
+	chatGPTManager    *siwc.Manager
+	chatGPTManagerErr error
+
+	// Copilot runtime-owned credentials are separate from uniTerm's keychain
+	// records; the manager is started lazily by desktop-only settings/inference.
+	copilotOnce       stdsync.Once
+	copilotManager    *backendCopilot.Manager
+	copilotManagerErr error
 
 	// MCP server (external AI agents): listener + token auth + approval
 	// bridge. Lazily created once stores are ready (ensureMCPServer).
@@ -1021,6 +1035,11 @@ func (a *App) shutdown() {
 	}
 	if a.mcpClient != nil {
 		a.mcpClient.CloseAll()
+	}
+	if a.copilotManager != nil {
+		if err := a.copilotManager.Close(); err != nil {
+			log.Writef("Copilot runtime shutdown failed: %v", err)
+		}
 	}
 	a.tunnelStartsMu.Lock()
 	a.tunnelsClosed = true
