@@ -7,13 +7,21 @@
     </MenuSubmenu>
     <!-- Companion views: session type is not derivable from config.type.
          Hidden when the connection disables file transfer ('none'). -->
-    <MenuItem v-if="config?.type === 'ssh' && connectFileMenuKey(config)" @click="onConnectClick($event, 'file')">{{ t(connectFileMenuKey(config)) }}</MenuItem>
+    <!-- SSH companion connections grouped in one flyout to keep the menu's
+         top level short: file browser, monitor and the tunneled browser. -->
+    <MenuSubmenu v-if="config?.type === 'ssh'" :label="t('sidebar.connect')">
+      <MenuItem v-if="config && connectFileMenuKey(config)" @click="onConnectClick($event, 'file')">{{ t(connectFileMenuKey(config)) }}</MenuItem>
+      <MenuItem @click="onConnectClick($event, 'monitor')">{{ t('sidebar.connectMonitor') }}</MenuItem>
+      <MenuItem v-if="!webServerMode" @click="onOpenInternalBrowser">{{ t('browser.openTunnel') }}</MenuItem>
+    </MenuSubmenu>
     <MenuItem v-if="config?.type === 'wsl'" @click="onConnectClick($event, 'wsl-file')">{{ t('sidebar.connectWslFile') }}</MenuItem>
-    <MenuItem v-if="config?.type === 'ssh'" @click="onConnectClick($event, 'monitor')">{{ t('sidebar.connectMonitor') }}</MenuItem>
     <!-- 新建绑定该 SSH 连接的隧道；入口只由侧栏开启（起始页不显示） -->
     <MenuItem v-if="showTunnelItem" @click="onNewTunnel">{{ t('tunnels.addTunnel') }}</MenuItem>
     <!-- Launch the OS-native mstsc client instead of the built-in RDP one (#1520). -->
     <MenuItem v-if="config?.type === 'rdp' && isWindows" @click="onLaunchMstsc">{{ t('sidebar.openInMstsc') }}</MenuItem>
+    <!-- Web connections: hand the URL to the OS browser instead of the
+         in-app embedded tab. Desktop-only (Browser.OpenURL). -->
+    <MenuItem v-if="config?.type === 'web' && !webServerMode" @click="onOpenInSystemBrowser">{{ t('browser.openExternal') }}</MenuItem>
     <MenuItem v-if="config && canLocate" @click="locateSession">{{ t('sidebar.locateSession') }}</MenuItem>
     <MenuItem v-if="canBatchExecute" @click="onBatchExecute">{{ t('sidebar.batchExecute') }}</MenuItem>
     <MenuItem v-if="canViewTotpCode" @click="onViewTotpCode">{{ t('conn.totpViewCode') }}</MenuItem>
@@ -25,7 +33,7 @@
     <MenuItem @click="close(); emit('changeGroup', targets)">{{ t('conn.moveTo') }}</MenuItem>
     <MenuItem @click="close(); emit('newGroup')">{{ t('conn.newGroupTitle') }}</MenuItem>
     <MenuDivider />
-    <MenuItem class="danger" @click="onDeleteClick">{{ t('sidebar.delete') }}</MenuItem>
+    <MenuItem class="danger" @click="onDeleteClick">{{ t('common.delete') }}</MenuItem>
   </Menu>
 
   <!-- Batch execute dialog (opened from the context menu) -->
@@ -64,6 +72,7 @@ import { useTabStore } from '../stores/tabStore'
 import { useConnectionStore } from '../stores/connectionStore'
 import { isWorkspaceHostType } from '../composables/createWorkspace'
 import { openWorkspaceNameDialog } from '../composables/workspaceNameDialog'
+import { Browser } from '@wailsio/runtime'
 import { GetPlatform, LaunchMstsc } from '../../bindings/github.com/ys-ll/uniterm/app'
 
 // kind selects a companion view (file browser / monitor / WSL files) whose
@@ -84,6 +93,7 @@ const emit = defineEmits<{
   (e: 'update:visible', v: boolean): void
   (e: 'connect', targets: ConnectionConfig[], kind: ConnectKind | undefined, event?: MouseEvent): void
   (e: 'newTunnel', config: ConnectionConfig): void
+  (e: 'connectWeb', config: ConnectionConfig): void
   (e: 'connectToWorkspace', targets: ConnectionConfig[], workspaceId: string): void
   (e: 'createWorkspace', targets: ConnectionConfig[]): void
   (e: 'edit', config: ConnectionConfig): void
@@ -205,6 +215,35 @@ function onNewTunnel() {
   if (c) emit('newTunnel', c)
 }
 
+// Web connections: open the stored URL (host field, form label "URL") in the
+// OS browser. Same https-assumption as the in-app launcher.
+async function onOpenInSystemBrowser() {
+  close()
+  const raw = props.config?.host?.trim()
+  if (!raw) return
+  try {
+    await Browser.OpenURL(raw.includes('://') ? raw : `https://${raw}`)
+  } catch {
+    // Desktop-only API; no-op surface in constrained environments.
+  }
+}
+
+// Built-in browser, SSH only: an ephemeral web config tunneled through this
+// very connection (tunnelSSHConnId) with an empty host — BrowserTabContent
+// renders it as a blank tab with a manual address bar. persist=false keeps
+// the quick access out of the connection list.
+function onOpenInternalBrowser() {
+  close()
+  const c = props.config
+  if (!c) return
+  emit('connectWeb', {
+    type: 'web',
+    host: '',
+    tunnelSSHConnId: c.id,
+    name: t('browser.tunnelTabName', { name: c.name }),
+  } as ConnectionConfig)
+}
+
 function onConnectToWorkspace(workspaceId: string) {
   close()
   emit('connectToWorkspace', props.targets, workspaceId)
@@ -311,8 +350,8 @@ async function onDeleteClick() {
   try {
     await ElMessageBox.confirm(
       t('sidebar.deleteConfirm', { count: ids.length }),
-      t('sidebar.delete'),
-      { confirmButtonText: t('sftp.dialog.confirm'), cancelButtonText: t('sftp.dialog.cancel'), type: 'warning' }
+      t('common.delete'),
+      { confirmButtonText: t('sftp.dialog.confirm'), cancelButtonText: t('common.cancel'), type: 'warning' }
     )
   } catch {
     return

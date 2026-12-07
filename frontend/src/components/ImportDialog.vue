@@ -133,7 +133,11 @@ async function onImport() {
     const result = await ParseImportFile(format.value, path,
       (format.value === 'uniterm' || format.value === 'windterm' || format.value === 'mremoteng' || format.value === 'nyaterm') ? password.value : '')
     const tunnels = result.tunnels || []
-    await ApplyImport({ groups: result.groups || [], connections: result.connections || [] } as any, tunnels as any)
+    await ApplyImport(
+      { groups: result.groups || [], connections: result.connections || [] } as any,
+      tunnels as any,
+      result.quickCommands || null,
+    )
     const count = (result.connections || []).length
     if (result.warnings && result.warnings.length) {
       msg.warning(result.warnings.join('\n'))
@@ -142,6 +146,10 @@ async function onImport() {
     // Tunnels ride along with some formats (FinalShell); report them apart from
     // the connection count so the extra rows in the tunnels panel make sense.
     if (tunnels.length) msg.info(t('importExport.importedTunnels', { count: tunnels.length }))
+    const qcCount = (result.quickCommands?.commands || []).length
+    if (qcCount) {
+      msg.success(t('importExport.importedCommandsCount', { count: qcCount }))
+    }
     emit('done', count)
     emit('update:visible', false)
   } catch (e: any) {
