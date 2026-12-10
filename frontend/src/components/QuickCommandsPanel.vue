@@ -45,12 +45,14 @@
             v-for="cmd in store.getCommandsByGroup(group.id).filter(matchesSearch)"
             :key="cmd.id"
             class="qc-item"
-            :class="[{ active: selectedId === cmd.id, 'qc-chip': isButtonMode, indented: !isButtonMode }]"
+            :class="[{ active: selectedId === cmd.id, 'qc-chip': isButtonMode, indented: !isButtonMode }, dropClass(cmd)]"
             :title="isButtonMode ? cmd.command : undefined"
             draggable="true"
             @dragstart="onCommandDragStart($event, cmd)"
-            @click="selectCommand(cmd.id)"
-            @dblclick="runCommand(cmd)"
+            @dragend="onCommandDragEnd"
+            @dragover.prevent="onCommandDragOver($event, cmd)"
+            @drop.prevent="onCommandDrop($event, cmd)"
+            @click="onCommandClick(cmd)"
             @contextmenu.prevent="onCommandContextMenu($event, cmd)"
             @mouseenter="hoveredId = cmd.id"
             @mouseleave="hoveredId = null"
@@ -83,12 +85,14 @@
           v-for="cmd in store.getCommandsByGroup(undefined).filter(matchesSearch)"
           :key="cmd.id"
           class="qc-item"
-          :class="[{ active: selectedId === cmd.id, 'qc-chip': isButtonMode }]"
+          :class="[{ active: selectedId === cmd.id, 'qc-chip': isButtonMode }, dropClass(cmd)]"
           :title="isButtonMode ? cmd.command : undefined"
           draggable="true"
           @dragstart="onCommandDragStart($event, cmd)"
-          @click="selectCommand(cmd.id)"
-          @dblclick="runCommand(cmd)"
+          @dragend="onCommandDragEnd"
+          @dragover.prevent="onCommandDragOver($event, cmd)"
+          @drop.prevent="onCommandDrop($event, cmd)"
+          @click="onCommandClick(cmd)"
           @contextmenu.prevent="onCommandContextMenu($event, cmd)"
           @mouseenter="hoveredId = cmd.id"
           @mouseleave="hoveredId = null"
@@ -135,12 +139,14 @@
             v-for="cmd in store.getCommandsByGroup(undefined).filter(matchesSearch)"
             :key="cmd.id"
             class="qc-item"
-            :class="[{ active: selectedId === cmd.id, 'qc-chip': isButtonMode, indented: !isButtonMode }]"
+            :class="[{ active: selectedId === cmd.id, 'qc-chip': isButtonMode, indented: !isButtonMode }, dropClass(cmd)]"
             :title="isButtonMode ? cmd.command : undefined"
             draggable="true"
             @dragstart="onCommandDragStart($event, cmd)"
-            @click="selectCommand(cmd.id)"
-            @dblclick="runCommand(cmd)"
+            @dragend="onCommandDragEnd"
+            @dragover.prevent="onCommandDragOver($event, cmd)"
+            @drop.prevent="onCommandDrop($event, cmd)"
+            @click="onCommandClick(cmd)"
             @contextmenu.prevent="onCommandContextMenu($event, cmd)"
             @mouseenter="hoveredId = cmd.id"
             @mouseleave="hoveredId = null"
@@ -187,6 +193,8 @@
       <template v-else-if="current && (current as CtxPayload).kind === 'group'">
         <MenuItem @click="addCommand((current as CtxPayload).group.id)">{{ t('quickCommands.addCommand') }}</MenuItem>
         <MenuItem @click="renameGroup((current as CtxPayload).group)">{{ t('quickCommands.renameGroup') }}</MenuItem>
+        <MenuItem @click="copyGroup((current as CtxPayload).group)">{{ t('quickCommands.copyGroup') }}</MenuItem>
+        <MenuDivider />
         <MenuItem class="danger" @click="deleteGroupDialog((current as CtxPayload).group)">{{ t('quickCommands.deleteGroup') }}</MenuItem>
       </template>
     </Menu>
@@ -205,10 +213,10 @@
       </div>
     </el-dialog>
 
-    <!-- Group name dialog (add + rename) -->
+    <!-- Group name dialog (add + rename + duplicate) -->
     <el-dialog append-to-body
       v-model="groupNameDialogVisible"
-      :title="renamingGroup ? t('quickCommands.renameGroup') : t('quickCommands.addGroup')"
+      :title="copyingGroup ? t('quickCommands.copyGroup') : renamingGroup ? t('quickCommands.renameGroup') : t('quickCommands.addGroup')"
       width="22.5rem"
       :close-on-click-modal="false"
     >
@@ -229,6 +237,7 @@
       :initial-command="editingCmdCommand"
       :initial-group-id="editingCmdGroupId"
       :initial-remark="editingCmdRemark"
+      :initial-auto-enter="editingCmdAutoEnter"
     />
   </div>
 </template>
@@ -241,7 +250,7 @@ import {
 } from '@lucide/vue'
 import {
   useQuickCommandStore, type QuickCommand, type QuickCommandGroup,
-  expandedFromCollapsed, collapsedFromExpanded
+  expandedFromCollapsed, collapsedFromExpanded, expandCommandVariables
 } from '../stores/quickCommandStore'
 import { useLocalStateStore } from '../stores/localStateStore'
 import { useTabStore } from '../stores/tabStore'
@@ -286,6 +295,8 @@ function focusSearch() {
 defineExpose({ focusSearch })
 
 const dragOverGroupId = ref<string | null>(null)
+// 行内拖拽的落点：某条命令的前面 / 后面（画插入指示线用）。
+const dropTarget = ref<{ id: string; position: 'before' | 'after' } | null>(null)
 
 // All expandable ids: group ids plus the "__ungrouped__" sentinel.
 function allExpandableIds(): string[] {
@@ -313,6 +324,8 @@ const deletingGroup = ref<QuickCommandGroup | null>(null)
 const groupNameDialogVisible = ref(false)
 const groupNameInput = ref('')
 const renamingGroup = ref<QuickCommandGroup | null>(null)
+// 复制分组：非空表示「把该组连同命令复制成新组」，对话框里填新组名。
+const copyingGroup = ref<QuickCommandGroup | null>(null)
 
 const editDialogVisible = ref(false)
 const editingCmdId = ref<string | undefined>(undefined)
@@ -320,6 +333,7 @@ const editingCmdName = ref<string | undefined>(undefined)
 const editingCmdCommand = ref('')
 const editingCmdGroupId = ref<string | undefined>(undefined)
 const editingCmdRemark = ref<string | undefined>(undefined)
+const editingCmdAutoEnter = ref(true)
 
 onMounted(async () => {
   await store.load()
@@ -404,6 +418,22 @@ function selectCommand(id: string) {
   focusedId.value = id
 }
 
+// 单击命令即执行；autoEnter=false 的命令只上屏（不补回车），由用户自己回车。
+// 之前是「双击执行」，改成单击后习惯性双击会连跑两次，这里把同一命令 400ms 内的
+// 第二次点击吞掉，避免 rm/systemctl 之类的命令被误执行两遍。
+const lastClickRunAt = new Map<string, number>()
+const CLICK_RUN_DEBOUNCE_MS = 400
+
+function onCommandClick(cmd: QuickCommand) {
+  const now = Date.now()
+  const prev = lastClickRunAt.get(cmd.id) ?? 0
+  if (now - prev < CLICK_RUN_DEBOUNCE_MS) return
+  lastClickRunAt.set(cmd.id, now)
+  selectCommand(cmd.id)
+  if (cmd.autoEnter === false) pasteCommand(cmd)
+  else runCommand(cmd)
+}
+
 function getTargetSessionIds(): string[] {
   const activeTabId = tabStore.activeTabId
   if (!activeTabId) return []
@@ -430,16 +460,25 @@ function getTargetSessionIds(): string[] {
   return [panel.sessionId]
 }
 
+// ${group} → 命令所属分组的名称（未分组时为空串），执行/上屏/复制都先展开。
+function resolveCommandText(cmd: QuickCommand): string {
+  const groupName = cmd.groupId
+    ? store.groups.find(g => g.id === cmd.groupId)?.name
+    : undefined
+  return expandCommandVariables(cmd.command, groupName)
+}
+
 async function sendCommand(cmd: QuickCommand, mode: 'run' | 'paste') {
   const sids = getTargetSessionIds()
   if (sids.length === 0) return
 
+  const command = resolveCommandText(cmd)
   for (const sid of sids) {
     if (mode === 'paste') {
-      queuedSessionWrite(sid, cmd.command)
+      queuedSessionWrite(sid, command)
       continue
     }
-    const text = cmd.command.replace(/\r\n?/g, '\n')
+    const text = command.replace(/\r\n?/g, '\n')
     const lines = text.split('\n').filter(l => l.length > 0)
     for (let i = 0; i < lines.length; i++) {
       queuedSessionWrite(sid, lines[i] + '\r')
@@ -456,7 +495,7 @@ function runCommand(cmd: QuickCommand) { sendCommand(cmd, 'run') }
 function pasteCommand(cmd: QuickCommand) { sendCommand(cmd, 'paste') }
 
 async function copyCommand(cmd: QuickCommand) {
-  if (await writeClipboard(cmd.command)) msg.success(t('quickCommands.copied'))
+  if (await writeClipboard(resolveCommandText(cmd))) msg.success(t('quickCommands.copied'))
   else msg.error(t('quickCommands.copyFailed'))
 }
 
@@ -476,6 +515,7 @@ function editCommand(cmd: QuickCommand) {
   editingCmdCommand.value = cmd.command
   editingCmdGroupId.value = cmd.groupId
   editingCmdRemark.value = cmd.remark
+  editingCmdAutoEnter.value = cmd.autoEnter !== false
   editDialogVisible.value = true
   ctxMenuVisible.value = false
 }
@@ -493,12 +533,14 @@ function addCommand(groupId?: string) {
   editingCmdCommand.value = ''
   editingCmdGroupId.value = groupId
   editingCmdRemark.value = undefined
+  editingCmdAutoEnter.value = true
   editDialogVisible.value = true
   ctxMenuVisible.value = false
 }
 
 function addGroup() {
   renamingGroup.value = null
+  copyingGroup.value = null
   groupNameInput.value = ''
   groupNameDialogVisible.value = true
 }
@@ -516,7 +558,17 @@ function onAddGroup() {
 
 function renameGroup(group: QuickCommandGroup) {
   renamingGroup.value = group
+  copyingGroup.value = null
   groupNameInput.value = group.name
+  groupNameDialogVisible.value = true
+  ctxMenuVisible.value = false
+}
+
+// 复制分组：先让用户确认新组名（预填「xxx 副本」），确认后连命令一起复制。
+function copyGroup(group: QuickCommandGroup) {
+  renamingGroup.value = null
+  copyingGroup.value = group
+  groupNameInput.value = t('quickCommands.copyGroupDefault', { name: group.name })
   groupNameDialogVisible.value = true
   ctxMenuVisible.value = false
 }
@@ -524,11 +576,20 @@ function renameGroup(group: QuickCommandGroup) {
 function doSaveGroupName() {
   const name = groupNameInput.value.trim()
   if (!name) return
-  if (renamingGroup.value) store.renameGroup(renamingGroup.value.id, name)
-  else {
+  if (copyingGroup.value) {
+    const g = store.duplicateGroup(copyingGroup.value.id, name)
+    if (g) {
+      expandedGroups.value.add(g.id)
+      persistCollapsedGroups()
+    }
+  } else if (renamingGroup.value) {
+    store.renameGroup(renamingGroup.value.id, name)
+  } else {
     const g = store.addGroup(name)
     expandedGroups.value.add(g.id)
   }
+  copyingGroup.value = null
+  renamingGroup.value = null
   groupNameDialogVisible.value = false
 }
 
@@ -544,17 +605,58 @@ function doDeleteGroup(deleteCommands: boolean) {
   deletingGroup.value = null
 }
 
-// Drag and drop
+// Drag and drop: 组内排序 + 跨组搬移（落在组标题上 = 追加到该组末尾）
 function onCommandDragStart(e: DragEvent, cmd: QuickCommand) {
   if (!e.dataTransfer) return
   e.dataTransfer.setData('application/qc-id', cmd.id)
   e.dataTransfer.effectAllowed = 'move'
 }
 
+function onCommandDragEnd() {
+  dropTarget.value = null
+  dragOverGroupId.value = null
+}
+
+// 行内拖拽：落在行的前半 = 插到该行之前，后半 = 插到之后。
+// 列表模式按上下半判定（与连接列表一致），按钮模式 chip 横向排列，按左右半判定。
+function onCommandDragOver(e: DragEvent, cmd: QuickCommand) {
+  e.preventDefault()
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+  const el = e.currentTarget as HTMLElement
+  const rect = el.getBoundingClientRect()
+  const inFirstHalf = isButtonMode.value
+    ? e.clientX < rect.left + rect.width / 2
+    : e.clientY < rect.top + rect.height / 2
+  dropTarget.value = { id: cmd.id, position: inFirstHalf ? 'before' : 'after' }
+  dragOverGroupId.value = null
+}
+
+function dropClass(cmd: QuickCommand): string | undefined {
+  const target = dropTarget.value
+  if (!target || target.id !== cmd.id) return undefined
+  return target.position === 'before' ? 'drop-before' : 'drop-after'
+}
+
+function onCommandDrop(e: DragEvent, cmd: QuickCommand) {
+  e.preventDefault()
+  const position = dropTarget.value?.id === cmd.id ? dropTarget.value.position : 'after'
+  dropTarget.value = null
+  dragOverGroupId.value = null
+  const cmdId = e.dataTransfer?.getData('application/qc-id')
+  if (!cmdId || cmdId === cmd.id) return
+  // 落点行所属分组即目标分组：跨组拖拽顺带改分组，位置按用户看到的落点算。
+  // 先排除被拖的命令再定位锚点，避免同组内移动时下标错位。
+  const siblings = store.getCommandsByGroup(cmd.groupId).filter(c => c.id !== cmdId)
+  const idx = siblings.findIndex(c => c.id === cmd.id)
+  const beforeId = position === 'before' ? cmd.id : siblings[idx + 1]?.id
+  store.moveCommand(cmdId, cmd.groupId, beforeId)
+}
+
 function onGroupDragOver(e: DragEvent, groupId: string) {
   e.preventDefault()
   if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
   dragOverGroupId.value = groupId
+  dropTarget.value = null
 }
 
 function onGroupDragLeave(groupId: string) {
@@ -563,15 +665,18 @@ function onGroupDragLeave(groupId: string) {
   }
 }
 
-async function onGroupDrop(groupId: string, e: DragEvent) {
+function onGroupDrop(groupId: string, e: DragEvent) {
   e.preventDefault()
   dragOverGroupId.value = null
+  dropTarget.value = null
   const cmdId = e.dataTransfer?.getData('application/qc-id')
   if (!cmdId) return
   const targetGroupId = groupId === '__ungrouped__' ? undefined : groupId
-  const cmd = store.commands.find(c => c.id === cmdId)
-  if (cmd) {
-    store.updateCommand(cmd.id, cmd.name, cmd.command, targetGroupId, cmd.remark)
+  store.moveCommand(cmdId, targetGroupId)
+  // 拖进折叠的分组时展开它，否则命令搬走后在界面上「消失」了。
+  if (targetGroupId && !expandedGroups.value.has(targetGroupId)) {
+    expandedGroups.value.add(targetGroupId)
+    persistCollapsedGroups()
   }
 }
 
@@ -699,6 +804,24 @@ watch(searchQuery, (q) => {
 
 .qc-item.active .qc-item-name {
   color: var(--accent);
+}
+
+/* 拖拽排序落点：列表模式画在落点行的上/下边缘，按钮模式 chip 横向排列，
+   落点线改画在左/右边缘。用 inset 阴影画线，不挤动布局。 */
+.qc-item.drop-before {
+  box-shadow: inset 0 2px 0 0 var(--accent);
+}
+
+.qc-item.drop-after {
+  box-shadow: inset 0 -2px 0 0 var(--accent);
+}
+
+.qc-item.qc-chip.drop-before {
+  box-shadow: inset 2px 0 0 0 var(--accent);
+}
+
+.qc-item.qc-chip.drop-after {
+  box-shadow: inset -2px 0 0 0 var(--accent);
 }
 
 .qc-item-content {

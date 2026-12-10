@@ -1789,7 +1789,7 @@ function onConnectOnly(config: ConnectionConfig) {
 // Companion entries that force a spec regardless of config.type (used by the
 // sidebar's `kind` routing and the app:connect-sftp / app:connect-monitor
 // window events).
-function onSidebarConnect(config: ConnectionConfig, kind?: 'file' | 'wsl-file' | 'monitor') {
+function onSidebarConnect(config: ConnectionConfig, kind?: 'file' | 'wsl-file' | 'monitor', showMonitorOnConnect = false) {
   // Narrow layout: the sidebar overlays the whole screen — get it out of the
   // way as soon as a connect is triggered so the new tab stays visible.
   if (uiLayout.narrowLayout) sidebarVisible.value = false
@@ -1798,7 +1798,7 @@ function onSidebarConnect(config: ConnectionConfig, kind?: 'file' | 'wsl-file' |
   if (kind === 'file') return void openFileBrowser(config, prevStart)
   if (kind === 'monitor') return void openMonitorPanel(config, prevStart)
   if (kind === 'wsl-file') return void launchWslFileBrowser(config, { prevStart })
-  return onConnect(config)
+  return onConnect(config, undefined, undefined, true, undefined, showMonitorOnConnect)
 }
 
 // Sidebar "connect to workspace" entry: same narrow-layout panel close as
@@ -1832,7 +1832,7 @@ function closeStartAndReposition(prevTab: any): (newTabId: string) => void {
 
 configureLauncher({ ensureCredentials, closeStartAndReposition })
 
-async function onConnect(config: ConnectionConfig, keepOpen?: boolean, wasEdit?: boolean, persist = true, targetWorkspaceId?: string) {
+async function onConnect(config: ConnectionConfig, keepOpen?: boolean, wasEdit?: boolean, persist = true, targetWorkspaceId?: string, showMonitorOnConnect = false) {
   // Saved workspace connection: open it as a live workspace instead of the
   // per-type launch flow (no spec exists — and must not exist — for this type).
   if (config.type === 'workspace') {
@@ -1845,7 +1845,7 @@ async function onConnect(config: ConnectionConfig, keepOpen?: boolean, wasEdit?:
     persist,
     wasEdit,
     prevStart,
-    connectTerminal: (c, p) => connectTerminalSession(c, p, prev, targetWorkspaceId),
+    connectTerminal: (c, p) => connectTerminalSession(c, p, prev, targetWorkspaceId, undefined, showMonitorOnConnect),
   })
 }
 
@@ -1861,7 +1861,7 @@ interface WorkspacePlacement {
   direction: 'horizontal' | 'vertical'
   insertBefore: boolean
 }
-async function connectTerminalSession(config: ConnectionConfig, persist: boolean, prev: any, targetWorkspaceId?: string, placement?: WorkspacePlacement): Promise<{ status: 'ok' | 'cancelled' | 'failed'; panelId?: string }> {
+async function connectTerminalSession(config: ConnectionConfig, persist: boolean, prev: any, targetWorkspaceId?: string, placement?: WorkspacePlacement, showMonitorOnConnect = false): Promise<{ status: 'ok' | 'cancelled' | 'failed'; panelId?: string }> {
   // Credential check
   const resolved = await ensureCredentials(config)
   if (!resolved) return { status: 'cancelled' }
@@ -1935,7 +1935,51 @@ async function connectTerminalSession(config: ConnectionConfig, persist: boolean
     // responsibility (this helper is reused across connect / duplicate).
     CloseSession(sessionId).catch(() => {})
   }
+  if (showMonitorOnConnect && config.type === 'ssh') {
+    revealMonitorWhenConnected(panel.id, sessionId)
+  }
   return { status: 'ok', panelId: panel.id }
+}
+
+// 双击连接：等这条 SSH 主会话真正连上（session:status → connected）再把监控视图
+// 切到前台。监控伴随会话要另开一条 SSH，主连接还在认证时就打开会重复走一次认证
+// （多弹一次密码 / MFA），所以不能连上之前就切。
+function revealMonitorWhenConnected(panelId: string, sessionId: string) {
+  const reveal = () => {
+    // 用户已经切到别的标签页：别把视线抢回来。
+    if (tabStore.getActivePanelId() === panelId) revealViewOnScreen('monitor')
+  }
+  if (sessionStore.getStatus(sessionId) === 'connected') {
+    reveal()
+    return
+  }
+  const stop = watch(
+    () => sessionStore.getStatus(sessionId),
+    (st) => {
+      if (st === 'connected') {
+        stop()
+        reveal()
+      } else if (st === 'error' || st === 'disconnected') {
+        stop()
+      }
+    },
+  )
+}
+
+// 把某个伴随视图切到前台：收起停靠面板时打开它，并走 SidebarPanels.openTab
+// 以便 files/monitor 建立伴随会话。用户手动隐藏的 tab 不主动唤起。
+function revealViewOnScreen(view: SidebarView) {
+  if (uiLayout.narrowLayout) return
+  if (settingsStore.settings.sidebarTabs?.[view] === false) return
+  const loc = uiLayout.effectiveLocation(view)
+  if (loc === 'bottom') {
+    if (!uiLayout.bottomPanelVisible) uiLayout.setBottomPanelVisible(true)
+  } else if (loc === 'right') {
+    if (!uiLayout.rightPanelVisible) uiLayout.setRightPanelVisible(true)
+  } else {
+    sidebarVisible.value = true
+  }
+  sidebarPanelsRef.value?.openTab(view)
 }
 
 // ── Workspace orchestration ──

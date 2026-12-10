@@ -42,6 +42,13 @@
           :placeholder="t('quickCommands.commandPlaceholder')"
           class="command-textarea"
         />
+        <div class="group-var-hint">{{ groupVarHint }}</div>
+      </el-form-item>
+      <el-form-item :label="t('quickCommands.autoEnter')">
+        <div class="auto-enter-row">
+          <el-switch v-model="formAutoEnter" />
+          <span class="auto-enter-hint">{{ t('quickCommands.autoEnterHint') }}</span>
+        </div>
       </el-form-item>
     </el-form>
 
@@ -84,6 +91,8 @@ const props = defineProps<{
   initialCommand?: string
   initialGroupId?: string
   initialRemark?: string
+  // 命令执行时是否补回车（默认 true）；false = 单击只上屏不执行。
+  initialAutoEnter?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -99,7 +108,12 @@ const formName = ref('')
 const formRemark = ref('')
 const formCommand = ref('')
 const formGroupId = ref<string | undefined>(undefined)
+// 缺省（老命令 / 新建）为 true：保留「回车执行」的历史行为。
+const formAutoEnter = ref(true)
 const errorMsg = ref('')
+
+// 变量名作为参数传进去，避免 message 里的 {group} 被 i18n 当成占位符解析。
+const groupVarHint = computed(() => t('quickCommands.groupVarHint', { var: '${group}' }))
 
 watch(visible, (v) => {
   if (v) {
@@ -107,6 +121,7 @@ watch(visible, (v) => {
     formRemark.value = props.initialRemark || ''
     formCommand.value = props.initialCommand || ''
     formGroupId.value = props.initialGroupId || undefined
+    formAutoEnter.value = props.initialAutoEnter !== false
     errorMsg.value = ''
   }
 })
@@ -119,9 +134,9 @@ function handleSave() {
   }
   const remark = formRemark.value.trim()
   if (props.editingId) {
-    store.updateCommand(props.editingId, formName.value || undefined, cmd, formGroupId.value || undefined, remark)
+    store.updateCommand(props.editingId, formName.value || undefined, cmd, formGroupId.value || undefined, remark, formAutoEnter.value)
   } else {
-    store.addCommand(formName.value || undefined, cmd, formGroupId.value || undefined, remark)
+    store.addCommand(formName.value || undefined, cmd, formGroupId.value || undefined, remark, formAutoEnter.value)
   }
   visible.value = false
   resetForm()
@@ -151,6 +166,7 @@ function resetForm() {
   formRemark.value = ''
   formCommand.value = ''
   formGroupId.value = undefined
+  formAutoEnter.value = true
   errorMsg.value = ''
 }
 </script>
@@ -164,5 +180,21 @@ function resetForm() {
   font-size: 0.75rem;
   margin-top: -0.5rem;
   margin-bottom: 0.5rem;
+}
+.auto-enter-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.auto-enter-hint {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+.group-var-hint {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  line-height: 1.4;
+  margin-top: 0.25rem;
 }
 </style>

@@ -15,6 +15,10 @@ type QuickCommand struct {
 	Command   string `json:"command"`
 	GroupID   string `json:"groupId,omitempty"`
 	SortOrder int    `json:"sortOrder"`
+	// AutoEnter runs the command with a trailing carriage return. Nil means
+	// "not set" and is treated as true, so files written before this field
+	// existed (and other clients' imports) keep the run-on-click behavior.
+	AutoEnter *bool `json:"autoEnter,omitempty"`
 }
 
 type QuickCommandGroup struct {

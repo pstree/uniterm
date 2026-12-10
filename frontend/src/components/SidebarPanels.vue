@@ -1146,6 +1146,8 @@ async function onGroupDrop(groupId: string, e: DragEvent) {
 const lastClickId = ref<string | null>(null)
 
 function onItemClick(e: MouseEvent, conn: ConnectionConfig) {
+  // 普通单击（非续选/多选）后把隧道面板切到前台，做到「点连接即见该连接的隧道」。
+  let plainClick = false
   if (e.shiftKey && lastClickId.value) {
     // Range select from last click to current
     const ids = getAllVisibleIds()
@@ -1173,8 +1175,10 @@ function onItemClick(e: MouseEvent, conn: ConnectionConfig) {
     focusedId.value = conn.id
     selectedIds.value = new Set([conn.id])
     lastClickId.value = conn.id
+    plainClick = true
   }
   syncTunnelFilter([...selectedIds.value])
+  if (plainClick && conn.type === 'ssh') revealTunnelsPanel()
 }
 
 // ── Locate a connection from the tab context menu ──
@@ -1227,7 +1231,8 @@ function onItemDblClick(conn: ConnectionConfig) {
   // acted on even though the selection itself is cleared for the connect.
   syncTunnelFilter([conn.id])
   selectedIds.value = new Set()
-  emit('connect', conn)
+  // 第三个参数 = 连上之后把监控视图切到前台（等待逻辑在 App 的连接流程里）。
+  emit('connect', conn, undefined, true)
 }
 
 // ── Context menu helper ──
@@ -1334,6 +1339,23 @@ function onCtxCreateWorkspace(targets: ConnectionConfig[]) {
 function syncTunnelFilter(ids: string[]) {
   const conn = ids.length === 1 ? connectionStore.connections.find(c => c.id === ids[0]) : undefined
   tunnelStore.setFilterConnId(conn?.type === 'ssh' ? conn.id : null)
+}
+
+// 单击连接后把隧道 tab 切到前台（并在停靠面板收起时打开它），让过滤结果立刻可见。
+// 只处理独立停靠的右侧栏/底部面板：隧道 tab 若与连接列表同处左栏，切过去会把列表
+// 本身顶掉，反而没法继续挑连接；用户手动隐藏的 tab 也不主动唤起（web 端无隧道 UI）。
+function revealTunnelsPanel() {
+  if (webServerMode.value) return
+  if (settingsStore.settings.sidebarTabs?.tunnels === false) return
+  const view: SidebarView = 'tunnels'
+  const loc = uiLayout.effectiveLocation(view)
+  if (loc === 'right') {
+    uiLayout.rightActiveView = view
+    if (!uiLayout.rightPanelVisible) uiLayout.setRightPanelVisible(true)
+  } else if (loc === 'bottom') {
+    uiLayout.bottomActiveView = view
+    if (!uiLayout.bottomPanelVisible) uiLayout.setBottomPanelVisible(true)
+  }
 }
 
 const newTunnelDialogVisible = ref(false)
