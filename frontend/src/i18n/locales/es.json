@@ -1601,7 +1601,6 @@
   "shortcut.resetOutput": "Restablecer salida de la terminal",
   "shortcut.clearScrollback": "Borrar el desplazamiento",
   "shortcut.paste": "Pegar en terminal",
-  "shortcut.interrupt": "Interrumpir en la terminal",
   "shortcut.toggleLineNumbers": "Alternar números de línea",
   "shortcut.toggleTimestamps": "Alternar marcas de tiempo",
   "shortcut.zoomFontIn": "Aumentar el tamaño de letra del terminal",

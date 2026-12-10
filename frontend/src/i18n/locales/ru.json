@@ -1601,7 +1601,6 @@
   "shortcut.resetOutput": "Сбросить вывод терминала",
   "shortcut.clearScrollback": "Очистить прокрутку",
   "shortcut.paste": "Вставить в терминале",
-  "shortcut.interrupt": "Прервать в терминале",
   "shortcut.toggleLineNumbers": "Переключить номера строк",
   "shortcut.toggleTimestamps": "Переключить время",
   "shortcut.zoomFontIn": "Увеличить размер шрифта терминала",

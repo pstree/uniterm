@@ -1601,7 +1601,6 @@
   "shortcut.resetOutput": "Đặt lại đầu ra terminal",
   "shortcut.clearScrollback": "Xóa bộ đệm cuộn",
   "shortcut.paste": "Dán vào terminal",
-  "shortcut.interrupt": "Ngắt trong terminal",
   "shortcut.toggleLineNumbers": "Bật/tắt số dòng",
   "shortcut.toggleTimestamps": "Bật/tắt dấu thời gian",
   "shortcut.zoomFontIn": "Tăng cỡ chữ terminal",

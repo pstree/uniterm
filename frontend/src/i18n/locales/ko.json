@@ -1601,7 +1601,6 @@
   "shortcut.resetOutput": "터미널 출력 초기화",
   "shortcut.clearScrollback": "스크롤백 지우기",
   "shortcut.paste": "터미널 내 붙여넣기",
-  "shortcut.interrupt": "터미널 내 중단",
   "shortcut.toggleLineNumbers": "줄 번호 표시 전환",
   "shortcut.toggleTimestamps": "시간 표시 전환",
   "shortcut.zoomFontIn": "터미널 글꼴 크게",

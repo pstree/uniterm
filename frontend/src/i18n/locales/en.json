@@ -1619,7 +1619,6 @@
   "shortcut.resetOutput": "Reset Terminal Output",
   "shortcut.clearScrollback": "Clear Scrollback",
   "shortcut.paste": "Terminal Paste",
-  "shortcut.interrupt": "Terminal Interrupt",
   "shortcut.toggleLineNumbers": "Toggle Line Numbers",
   "shortcut.toggleTimestamps": "Toggle Timestamps",
   "shortcut.zoomFontIn": "Increase Terminal Font Size",

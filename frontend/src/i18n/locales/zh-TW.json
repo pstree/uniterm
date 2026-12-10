@@ -1619,7 +1619,6 @@
   "shortcut.resetOutput": "清空終端輸出",
   "shortcut.clearScrollback": "清除捲動緩衝",
   "shortcut.paste": "終端內貼上",
-  "shortcut.interrupt": "終端內中斷",
   "shortcut.toggleLineNumbers": "切換行號顯示",
   "shortcut.toggleTimestamps": "切換時間顯示",
   "shortcut.zoomFontIn": "放大終端字體",

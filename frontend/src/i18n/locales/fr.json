@@ -1601,7 +1601,6 @@
   "shortcut.resetOutput": "Réinitialiser la sortie du terminal",
   "shortcut.clearScrollback": "Effacer le défilement",
   "shortcut.paste": "Coller dans le terminal",
-  "shortcut.interrupt": "Interrompre dans le terminal",
   "shortcut.toggleLineNumbers": "Afficher/masquer les numéros de ligne",
   "shortcut.toggleTimestamps": "Afficher/masquer les horodatages",
   "shortcut.zoomFontIn": "Agrandir la police du terminal",

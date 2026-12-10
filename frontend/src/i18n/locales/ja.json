@@ -1601,7 +1601,6 @@
   "shortcut.resetOutput": "ターミナル出力のリセット",
   "shortcut.clearScrollback": "スクロールバックを消去",
   "shortcut.paste": "ターミナル内貼り付け",
-  "shortcut.interrupt": "ターミナル内中断",
   "shortcut.toggleLineNumbers": "行番号表示の切り替え",
   "shortcut.toggleTimestamps": "時間表示の切り替え",
   "shortcut.zoomFontIn": "ターミナルのフォントを拡大",

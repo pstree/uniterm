@@ -1601,7 +1601,6 @@
   "shortcut.resetOutput": "Terminal-Ausgabe zurücksetzen",
   "shortcut.clearScrollback": "Scrollback leeren",
   "shortcut.paste": "Im Terminal einfügen",
-  "shortcut.interrupt": "Im Terminal unterbrechen",
   "shortcut.toggleLineNumbers": "Zeilennummern umschalten",
   "shortcut.toggleTimestamps": "Zeitstempel umschalten",
   "shortcut.zoomFontIn": "Terminalschrift vergrößern",

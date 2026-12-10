@@ -1619,7 +1619,6 @@
   "shortcut.resetOutput": "清空终端输出",
   "shortcut.clearScrollback": "清除滚动缓冲",
   "shortcut.paste": "终端内粘贴",
-  "shortcut.interrupt": "终端内中断",
   "shortcut.toggleLineNumbers": "切换行号显示",
   "shortcut.toggleTimestamps": "切换时间显示",
   "shortcut.zoomFontIn": "放大终端字体",
