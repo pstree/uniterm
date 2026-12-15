@@ -2107,10 +2107,10 @@ onMounted(() => {
   window.addEventListener('terminal:paste', onTerminalPaste)
 
   // Configurable interrupt shortcut (unset by default — xterm's built-in
-  // Ctrl+C conversion then stays the interrupt path). Sends ETX (0x03) through
-  // xterm's input stream so broadcast, backspace translation and zmodem
-  // handling all see it exactly like a typed Ctrl+C, letting users who rebind
-  // copy to Ctrl+C keep a way to interrupt (issue #1724).
+  // Ctrl+C conversion then stays the interrupt path). Sends ETX (0x03)
+  // through the normal input pipeline, identical to what xterm emits for a
+  // real Ctrl+C, so users who rebind copy to Ctrl+C can keep a way to
+  // interrupt (issue #1724).
   onTerminalInterrupt = (e: Event) => {
     if (!isActive.value) return
     const detail = (e as CustomEvent).detail
