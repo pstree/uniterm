@@ -99,12 +99,13 @@ const RISK_RANK: Record<RiskLevel, number> = { read: 0, write: 1, dangerous: 2 }
  *
  * 纵深防御：同时考虑模型自声明的 `input.risk`（不可信——prompt injection
  * 可将其篡改为 "read" 以绕过确认）和本地模式匹配 assessLocalRisk（独立于
- * 模型声明），取两者中更严格的一方。这样即使模型把 `rm -rf ~` 声明为
- * risk:"read"，localRisk 仍会返回 "dangerous"，最终按 dangerous 处理。
+ * 模型声明，走 ClassifyCommandRisk Go binding），取两者中更严格的一方。
+ * 这样即使模型把 `rm -rf ~` 声明为 risk:"read"，localRisk 仍会返回
+ * "dangerous"，最终按 dangerous 处理。
  *
  * 非 execute_command / start_command 工具一律 dangerous（default-closed）。
  */
-export function getRisk(tu: { name: string; input: Record<string, unknown> }): RiskLevel {
+export async function getRisk(tu: { name: string; input: Record<string, unknown> }): Promise<RiskLevel> {
   if (tu.name !== 'execute_command' && tu.name !== 'start_command') return 'dangerous'
 
   // 模型声明的风险（不可信）
@@ -114,9 +115,9 @@ export function getRisk(tu: { name: string; input: Record<string, unknown> }): R
       ? declared
       : 'dangerous' // default-closed: unknown / missing / wrong-typed → dangerous
 
-  // 本地模式匹配风险（独立于模型声明，纯静态分析）
+  // 本地模式匹配风险（独立于模型声明，由 Go 分类器静态分析）
   const command = typeof tu.input.command === 'string' ? tu.input.command : ''
-  const localRisk = assessLocalRisk(command) as RiskLevel
+  const localRisk = (await assessLocalRisk(command)) as RiskLevel
 
   // 取两者最高：任一来源判定为 dangerous 则 dangerous，任一判定为 write 则至少 write
   return RISK_RANK[localRisk] > RISK_RANK[modelRisk] ? localRisk : modelRisk
@@ -633,11 +634,14 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
   const runGeneration = activeGeneration
   const isCurrent = () => runGeneration === activeGeneration && store.currentSessionId === sessionId
     && store.contextRevision === revision && store.stopRevision === stoppedAt
-  const unwatchRun = watch(() => [store.currentSessionId, store.contextRevision, store.stopRevision], () => {
+  const unwatchRun = watch(() => [store.currentSessionId, store.contextRevision, store.stopRevision], (next, prev) => {
     if (isCurrent()) return
     if (requestId) CancelAIRequest(requestId).catch(() => {})
     if (runGeneration === activeGeneration) {
       store.clearFailedRequest()
+      // A Stop (stopRevision bump) must KEEP the interrupted-retry notice
+      // stop() just captured; only a session/context switch clears it.
+      if (next[0] !== prev[0] || next[1] !== prev[1]) store.clearInterruptedRetry()
       store.isRunning = false
       store.retryStatus = null
     }
@@ -712,32 +716,15 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
       return
     }
 
-    // Drain queued user messages at the turn boundary. Injected messages become
-    // real user turns; reset turnCount so the new instruction regains its full
-    // autonomous-turn budget.
+    // Drain queued user messages at the turn boundary. They were already
+    // rendered as user bubbles when submitted (pendingSend); promote them to
+    // real turns by applying their stored skill/command headers. Reset
+    // turnCount so the new instruction regains its full autonomous-turn budget.
     if (!resume && store.queuedMessages.length > 0) {
       // Each drained message is a real user turn, so it starts a new
       // provenance window just like a fresh runAgent call.
       resetObservedOutput()
-      const drained = store.queuedMessages.splice(0)
-      drained.forEach((q, i) => {
-        let header = ''
-        if (q.skillName && q.skillBody) {
-          header = `[Skill: ${q.skillName}]\n${q.skillBody}`
-          store.addSkillCard(q.skillName, 'explicit')
-        }
-        if (q.commandBody) {
-          const cmdCtx = `[Command]\n${q.commandBody}`
-          header = header ? `${cmdCtx}\n\n${header}` : cmdCtx
-        }
-        store.addMessage({
-          id: `msg-${Date.now()}-${i}`,
-          role: 'user',
-          content: q.content || (q.skillName ? `请执行 skill「${q.skillName}」。` : `请执行命令。`),
-          _contextHeader: header || undefined,
-          attachments: q.attachments?.length ? q.attachments : undefined,
-        })
-      })
+      store.finalizePendingSend()
       turnCount = 0
     }
 
@@ -763,7 +750,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
       system: resume?.system || buildSystemPrompt(),
       messages: [],
       tools: mergedTools,
-      onRetry: (status: { retryNumber: number; maxRetries: number; delaySeconds: number }) => {
+      onRetry: (status: { retryNumber: number; maxRetries: number; delaySeconds: number; error?: string }) => {
         if (!isCurrent()) return
         store.retryStatus = status
         store.status = 'retrying'
@@ -782,6 +769,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
     try {
       store.status = 'thinking'
       store.retryStatus = null
+      store.clearInterruptedRetry()
       const prepared: Awaited<ReturnType<typeof prepareAgentContext>> = resume ? { messages: resume.messages, failed: false }
         : await prepareAgentContext(chatOptions.system, mergedTools, compactionFailed, isCurrent, configuration?.model)
       resume = undefined
@@ -965,7 +953,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
       const timeoutMs = validated.timeout_ms
       const headLines = validated.head_lines
       const tailLines = validated.tail_lines
-      const risk = getRisk(tu)
+      const risk = await getRisk(tu)
       const echoed = commandEchoesObservedOutput(command)
 
       if (shouldConfirm(risk, echoed)) {
@@ -1035,7 +1023,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
         throw e
       }
       const command = validated.command
-      const risk = getRisk(tu)
+      const risk = await getRisk(tu)
       const echoed = commandEchoesObservedOutput(command)
 
       if (shouldConfirm(risk, echoed)) {

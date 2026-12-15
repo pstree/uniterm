@@ -89,6 +89,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { Plus, Play, Square, X } from '@lucide/vue'
 import { useTunnelStore, type Tunnel } from '../stores/tunnelStore'
+import { matchesSearchText } from '../utils/pinyinSearch'
 import { useConnectionStore } from '../stores/connectionStore'
 import { useI18n } from '../i18n'
 import { useTunnelCredentials } from '../composables/useTunnelCredentials'
@@ -135,8 +136,9 @@ onMounted(async () => {
 })
 
 function matchesSearch(tn: Tunnel): boolean {
-  if (!searchQuery.value.trim()) return true
-  return tn.name.toLowerCase().includes(searchQuery.value.toLowerCase())
+  const q = searchQuery.value.trim()
+  if (!q) return true
+  return matchesSearchText(tn.name, q)
 }
 
 const statusOf = (tn: Tunnel) => store.statusOf(tn.id)

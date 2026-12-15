@@ -1,5 +1,14 @@
 <template>
-  <div ref="startTabRef" class="start-tab" :class="{ 'start-all-hidden': allSectionsHidden }">
+  <div
+    ref="startTabRef"
+    class="start-tab"
+    :class="{ 'start-all-hidden': allSectionsHidden }"
+    @mouseover="onStartMouseOver"
+    @mouseleave="hideConnTip"
+    @scroll.capture="hideConnTip"
+    @dragstart.capture="hideConnTip"
+    @click.capture="hideConnTip"
+  >
     <!-- Start-page layout settings: low-key corner gear -->
     <button
       v-if="tab.viewMode === 'home'"
@@ -7,7 +16,7 @@
       :title="t('startTab.layoutSettings')"
       @click.stop="layoutMenuRef?.toggle($event.currentTarget as HTMLElement)"
     >
-      <el-icon><Settings :size="'0.875rem'" /></el-icon>
+      <el-icon size="0.875rem"><Settings /></el-icon>
     </button>
 
     <div class="start-content" :style="contentStyle">
@@ -17,7 +26,7 @@
       <!-- Search row -->
     <div class="start-search-row">
       <span class="start-filter-btn" :class="{ active: selectedTypeFilter !== 'all' }" @click.stop="filterMenuRef?.toggle($event.currentTarget)">
-        <el-icon><Filter :size="'0.875rem'" /></el-icon>
+        <el-icon size="0.875rem"><Filter /></el-icon>
         <span>{{ filterDisplay }}</span>
       </span>
       <TypeFilterMenu ref="filterMenuRef" align="start" v-model="selectedTypeFilter" />
@@ -34,20 +43,20 @@
     <!-- Action buttons -->
     <div class="start-action-btns">
       <button class="start-action-btn primary" @click="emit('new-connection', { groupId: tab.viewMode === 'group' ? tab.groupId : undefined, host: (searchQuery || '').trim() || undefined })">
-        <el-icon><Plus :size="'0.875rem'" /></el-icon>
+        <el-icon size="0.875rem"><Plus /></el-icon>
         {{ t('header.newConnection') }}
       </button>
       <button class="start-action-btn" @click="emit('new-workspace')">
-        <el-icon><LayoutDashboard :size="'0.875rem'" /></el-icon>
+        <el-icon size="0.875rem"><LayoutDashboard /></el-icon>
         {{ t('workspace.newWorkspace') }}
       </button>
       <div v-if="supportsLocalTerminal()" class="start-action-btn-group">
         <button class="start-action-btn" @click="handleDefaultLocalTerminal">
-          <el-icon><Laptop :size="'0.875rem'" /></el-icon>
+          <el-icon size="0.875rem"><Laptop /></el-icon>
           {{ t('conn.startLocalTerminal') }}
         </button>
         <button class="start-action-btn-dropdown-arrow" @click.stop="shellMenuRef?.toggle($event.currentTarget)">
-          <el-icon><ChevronDown :size="'0.75rem'" /></el-icon>
+          <el-icon size="0.75rem"><ChevronDown /></el-icon>
         </button>
         <Menu ref="shellMenuRef" v-model:visible="shellMenuVisible">
           <MenuItem
@@ -74,7 +83,7 @@
         <span v-else class="link" @click="enterGroupAt(crumb.id)">{{ crumb.name }}</span>
       </template>
       <span class="start-add-group-btn" @click="openNewGroupDialog" :title="t('conn.newGroupTitle')">
-        <el-icon><Plus :size="'0.75rem'" /></el-icon>
+        <el-icon size="0.75rem"><Plus /></el-icon>
       </span>
     </div>
 
@@ -90,6 +99,7 @@
             v-for="config in favoriteConfigs"
             :key="'fav:' + config.id"
             class="start-card"
+            :data-conn-id="config.id"
             :class="{ focused: isCardFocused('fav:' + config.id), selected: selectedIds.has('fav:' + config.id) }"
             @click="onCardClick(config, $event, 'fav:')"
             @dblclick="onCardDblClick(config, $event)"
@@ -97,7 +107,7 @@
           >
             <div class="start-card-top">
               <div class="start-card-icon" :style="{ '--card-color': connectionTypeColor(config) }">
-                <el-icon><component :is="connTypeIcon(config) || Server" :size="'1.75rem'" /></el-icon>
+                <el-icon size="1.75rem"><component :is="connDisplayIcon(config) || connTypeIcon(config) || Server" /></el-icon>
               </div>
               <div>
                 <div class="start-card-name">{{ config.name }}</div>
@@ -122,6 +132,7 @@
             v-for="config in recentConfigs"
             :key="config.id"
             class="start-card"
+            :data-conn-id="config.id"
             :class="{ focused: isCardFocused('recent:' + config.id), selected: selectedIds.has('recent:' + config.id) }"
             @click="onCardClick(config, $event, 'recent:')"
             @dblclick="onCardDblClick(config, $event)"
@@ -129,7 +140,7 @@
           >
             <div class="start-card-top">
               <div class="start-card-icon" :style="{ '--card-color': connectionTypeColor(config) }">
-                <el-icon><component :is="connTypeIcon(config) || Server" :size="'1.75rem'" /></el-icon>
+                <el-icon size="1.75rem"><component :is="connDisplayIcon(config) || connTypeIcon(config) || Server" /></el-icon>
               </div>
               <div>
                 <div class="start-card-name">{{ config.name }}</div>
@@ -147,7 +158,7 @@
       <template v-else-if="section === 'groups' && hasGroupContent">
       <div class="start-section-label">
         {{ t('startTab.groups') }}
-        <span class="start-add-group-btn" @click="openNewGroupDialog" :title="t('conn.newGroupTitle')"><el-icon><Plus :size="'0.75rem'" /></el-icon></span>
+        <span class="start-add-group-btn" @click="openNewGroupDialog" :title="t('conn.newGroupTitle')"><el-icon size="0.75rem"><Plus /></el-icon></span>
       </div>
       <div class="start-cards-grid">
         <div
@@ -160,7 +171,7 @@
           @contextmenu.prevent="onGroupContextMenu($event, group.id, group.name)"
         >
           <div class="start-card-top">
-            <div class="start-card-icon group" :style="{ color: groupColor }"><el-icon><component :is="groupIcon(false)" :size="'1.375rem'" /></el-icon></div>
+            <div class="start-card-icon group" :style="{ color: groupColor }"><el-icon size="1.375rem"><component :is="groupIcon(false)" /></el-icon></div>
             <div>
               <div class="start-card-name">{{ group.name }}</div>
               <div class="start-card-meta">{{ t('startTab.connectionsCount', { count: group.count }) }}</div>
@@ -175,7 +186,7 @@
           @dblclick="enterGroup('__ungrouped__')"
         >
           <div class="start-card-top">
-            <div class="start-card-icon ungrouped" :style="{ color: groupColor }"><el-icon><component :is="groupIcon(false)" :size="'1.375rem'" /></el-icon></div>
+            <div class="start-card-icon ungrouped" :style="{ color: groupColor }"><el-icon size="1.375rem"><component :is="groupIcon(false)" /></el-icon></div>
             <div>
               <div class="start-card-name">{{ t('conn.noGroup') }}</div>
               <div class="start-card-meta">{{ t('startTab.connectionsCount', { count: groupCards.ungroupedCount }) }}</div>
@@ -201,7 +212,7 @@
           >
             <div class="start-card-top">
               <div class="start-card-icon" :style="{ '--card-color': connectionTypeColor(config) }">
-                <el-icon><component :is="connTypeIcon(config) || Server" :size="'1.75rem'" /></el-icon>
+                <el-icon size="1.75rem"><component :is="connDisplayIcon(config) || connTypeIcon(config) || Server" /></el-icon>
               </div>
               <div>
                 <div class="start-card-name">{{ config.name }}</div>
@@ -233,7 +244,7 @@
           @contextmenu.prevent="onGroupContextMenu($event, group.id, group.name)"
         >
           <div class="start-card-top">
-            <div class="start-card-icon group" :style="{ color: groupColor }"><el-icon><component :is="groupIcon(false)" :size="'1.375rem'" /></el-icon></div>
+            <div class="start-card-icon group" :style="{ color: groupColor }"><el-icon size="1.375rem"><component :is="groupIcon(false)" /></el-icon></div>
             <div>
               <div class="start-card-name">{{ group.name }}</div>
               <div class="start-card-meta">{{ t('startTab.connectionsCount', { count: group.count }) }}</div>
@@ -256,7 +267,7 @@
         >
           <div class="start-card-top">
             <div class="start-card-icon" :style="{ '--card-color': connectionTypeColor(config) }">
-              <el-icon><component :is="connTypeIcon(config) || Server" :size="'1.75rem'" /></el-icon>
+              <el-icon size="1.75rem"><component :is="connDisplayIcon(config) || connTypeIcon(config) || Server" /></el-icon>
             </div>
             <div>
               <div class="start-card-name">{{ config.name }}</div>
@@ -281,7 +292,7 @@
       @dblclick="emit('new-connection', { host: searchQuery.trim() })"
     >
       <div class="start-card-top">
-        <div class="start-card-icon quick"><el-icon><Zap :size="'1.375rem'" /></el-icon></div>
+        <div class="start-card-icon quick"><el-icon size="1.375rem"><Zap /></el-icon></div>
         <div>
           <div class="start-card-name quick-name">{{ t('startTab.quickConnect', { host: searchQuery.trim() }) }}</div>
           <div class="start-card-meta">{{ t('startTab.quickConnectDesc') }}</div>
@@ -348,12 +359,18 @@
       </MenuItem>
     </Menu>
 
+    <!-- Hover details tooltip on connection cards, same singleton as the
+         connection sidebar (useConnHoverTip). -->
+    <ConnHoverTip />
+
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import Menu from './Menu.vue'
+import ConnHoverTip from './ConnHoverTip.vue'
+import { useConnHoverTip, hideConnTip } from '../composables/useConnHoverTip'
 import TypeFilterMenu from './TypeFilterMenu.vue'
 import ConnectionContextMenu from './ConnectionContextMenu.vue'
 import GroupContextMenu from './GroupContextMenu.vue'
@@ -371,7 +388,7 @@ import { supportsLocalTerminal } from '../utils/platform'
 import { GetRecentConnections } from '../../bindings/github.com/ys-ll/uniterm/app'
 import { formatConnSubtitle, formatTypeFilterLabel, matchTypeFilter } from '../utils/quickConnect'
 import { matchesSearchText } from '../utils/pinyinSearch'
-import { connectionTypeIcon as connTypeIcon, connectionTypeLabel as connTypeLabel, connectionTypeColor, connectionTypeColorOfKind, connectionGroupIcon as groupIcon } from '../utils/connectionTypes'
+import { connectionTypeIcon as connTypeIcon, connectionTypeLabel as connTypeLabel, connectionTypeColor, connectionTypeColorOfKind, connectionGroupIcon as groupIcon, connectionDisplayIcon as connDisplayIcon } from '../utils/connectionTypes'
 import { getShellLabel as getShellLabelBase } from '../utils/shellLabel'
 import { START_PAGE_BLOCK_LABEL_KEYS, type StartPageBlock } from '../types/settings'
 import MenuItem from './MenuItem.vue'
@@ -395,6 +412,10 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+// Connection-card hover tooltip: shared singleton with the connection
+// sidebar; favorites and recent cards carry data-conn-id and delegate
+// mouseover to it.
+const { onMouseOver: onStartMouseOver } = useConnHoverTip()
 // Directory cards read the folder color from the connectionTypes registry
 // ('group' category); the closed/open icon pair comes via groupIcon().
 const groupColor = connectionTypeColorOfKind('group')
@@ -1217,7 +1238,7 @@ function doEditConnection(config: ConnectionConfig | null) {
 .start-brand {
   text-align: center;
   font-size: 2rem;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--accent);
   margin-top: 4rem;
   margin-bottom: 2.25rem;

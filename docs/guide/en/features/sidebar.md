@@ -123,14 +123,17 @@ Save frequently used commands as quick commands and invoke them at any time from
 
 **Management:**
 
-- **New command** — Fill in a command name (optional), the command itself, and a remark (optional), then choose a group
+- **New command** — Fill in a command name (optional), the command itself, and a remark (optional), then choose a group. **Append Enter** is on by default; turn it off to make clicking that command only type it without running it
 - **New group** — Create groups to organize quick commands
-- **Drag to reorder** — Commands can be dragged between groups, and group collapse state is remembered across restarts
-- **Right-click menu** — Edit or delete a command, or rename/delete a group
+- **Duplicate group** — Right-click a group and choose "Duplicate Group"; enter a new name and the group is copied together with all of its commands, keeping their order and **Append Enter** settings
+- **Command variables** — A command can use `${group}` to insert its group's name; it is resolved when running, typing or copying (empty when the command has no group). After duplicating a group the copies' `${group}` points at the new group name, which makes per-environment/per-project templates easy
+- **Drag to reorder** — Drag a command anywhere inside its group or into another group (upper half of a row inserts before it, lower half after it; dropping on a group header appends to that group); group collapse state is remembered across restarts
+- **Right-click menu** — Edit or delete a command, or rename/duplicate/delete a group
 - **Search** — The search box at the top of the panel filters by name or command content
 
 **Execution modes:**
 
+- **Click a command** — Runs it per that command's **Append Enter** setting (on by default); with it off the text is only typed into the terminal and you press Enter yourself
 - **Run** — Sends the command + Enter, executing it directly
 - **Paste** — Pastes only the command text into the terminal without executing it
 - **Copy** — Copies the command to the clipboard
