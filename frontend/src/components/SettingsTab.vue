@@ -1,6 +1,6 @@
 <template>
   <div class="settings-tab" ref="settingsTabRef" :class="{ narrow: isNarrow }">
-    <div class="settings-sidebar" :class="{ collapsed: sidebarCollapsed, 'no-anim': !sidebarAnimReady }">
+    <div class="settings-sidebar" :class="{ collapsed: sidebarCollapsed, 'no-anim': !sidebarAnimReady }" @scroll.passive="rememberScroll">
       <button
         class="sidebar-collapse-btn"
         :title="t('settings.toggleSidebar')"
@@ -23,7 +23,7 @@
       </div>
     </div>
 
-    <div class="settings-panel">
+    <div ref="settingsPanelRef" class="settings-panel" @scroll.passive="rememberScroll">
       <!-- 基础设置 -->
       <div v-if="settingsStore.activeCategory === 'basic'" class="settings-section">
         <h2 class="section-title">{{ t('settings.appearance') }}</h2>
@@ -1129,6 +1129,11 @@
         </div>
         <el-button type="primary" style="margin-top: 0.75rem" @click="openJdbcDialog()">{{ t('settings.jdbcAddPlugin') }}</el-button>
         <el-table :data="jdbcPlugins" size="small" style="margin-top: 0.75rem">
+          <el-table-column :label="t('settings.jdbcIcon')" :width="uiPx(64)" align="center">
+            <template #default="{ row }">
+              <el-icon><component :is="brandIcon(row.icon) || Database" /></el-icon>
+            </template>
+          </el-table-column>
           <el-table-column prop="name" :label="t('settings.jdbcPluginName')" :min-width="120" />
           <el-table-column prop="dialect" :label="t('settings.jdbcDialect')" :width="uiPx(110)">
             <template #default="{ row }">{{ row.dialect }}</template>
@@ -2090,7 +2095,7 @@
 
 <script setup lang="ts">
 import { ref, reactive, watch, computed, onMounted, onUnmounted, onActivated } from 'vue'
-import { Settings, Monitor, MessageCircleMore, Info, RefreshCw, Pencil, Copy, Trash2, Globe, Keyboard, Plus, BookOpen, Wrench, SquareSlash, FolderOpen, Key, Network, ArrowRightLeft, ChevronLeft, ChevronRight, ChevronDown, Plug, Server, HardDrive, DatabaseCheck } from '@lucide/vue'
+import { Settings, Monitor, MessageCircleMore, Info, RefreshCw, Pencil, Copy, Trash2, Globe, Keyboard, Plus, BookOpen, Wrench, SquareSlash, FolderOpen, Key, Network, ArrowRightLeft, ChevronLeft, ChevronRight, ChevronDown, Plug, Server, HardDrive, DatabaseCheck, Database } from '@lucide/vue'
 import { msg } from '../services/message'
 import { writeClipboard } from '../composables/useClipboardWrite'
 import { isWebServerMode, openExternalUrl, pickAndStageLocalFileInBrowser } from '../services/webSftpBridge'
@@ -2135,7 +2140,7 @@ import IdentityEditDialog from './IdentityEditDialog.vue'
 import ProxyEditDialog from './ProxyEditDialog.vue'
 import JdbcPluginEditDialog from './JdbcPluginEditDialog.vue'
 import { JdbcGetEnv, JdbcListJars, JdbcGetPlugins, JdbcDeletePlugin, JdbcOpenPluginDir } from '../../bindings/github.com/ys-ll/uniterm/app'
-import { setJDBCPluginLabels } from '../utils/connectionTypes'
+import { brandIcon, setJDBCPluginLabels } from '../utils/connectionTypes'
 // Local shape of the backend DriverJar scan result (bindings models are JS-only).
 interface JdbcDriverJar { file: string; path: string; size: number; classes: string[]; error?: string }
 import TunnelEditDialog from './TunnelEditDialog.vue'
@@ -2474,6 +2479,27 @@ onMounted(() => {
 onUnmounted(() => {
   sidebarResizeObserver?.disconnect()
   sidebarResizeObserver = null
+})
+
+// <KeepAlive> detaches the tab while another one is shown, and the browser
+// drops scroll offsets with it. The DOM is already detached by the time
+// onDeactivated runs, so record the offsets while the user scrolls.
+const settingsPanelRef = ref<HTMLElement | null>(null)
+const scrollTops = new Map<HTMLElement, number>()
+
+function rememberScroll(event: Event) {
+  const el = event.target as HTMLElement
+  scrollTops.set(el, el.scrollTop)
+}
+
+// An offset belongs to the category it was recorded in: don't carry it over
+// when the category is changed from outside while the tab is hidden.
+watch(() => settingsStore.activeCategory, () => {
+  if (settingsPanelRef.value) scrollTops.delete(settingsPanelRef.value)
+})
+
+onActivated(() => {
+  scrollTops.forEach((top, el) => { el.scrollTop = top })
 })
 
 // The tab lives inside <KeepAlive>: re-opening it re-attaches the DOM, which
