@@ -11,6 +11,7 @@ export interface UseTerminalInputOptions {
   sessionId: string | null | undefined
   onResetSuppress?: () => void
   onLineResync?: () => void
+  onEchoObserved?: () => void
 }
 
 export function useTerminalInput(terminal: Terminal | null, options: UseTerminalInputOptions) {
@@ -38,6 +39,18 @@ export function useTerminalInput(terminal: Terminal | null, options: UseTerminal
   let inAlternateScreen = false
   let isPasswordPrompt = false
   let cursorPosRAF: number | null = null
+
+  // Password (echo-off) detection. A shell with echo on advances the terminal
+  // cursor as it echoes each character; an echo-off prompt leaves the cursor
+  // at the prompt. The echo is asynchronous — over SSH it can arrive after
+  // several frames — so "the cursor has not moved yet" is not proof of
+  // echo-off. Only a cursor still sitting at the line-start column after a
+  // grace period counts.
+  let lineStartCursorX: number | null = null
+  let lineEchoObserved = false
+  let passwordCheckTimer: ReturnType<typeof setTimeout> | null = null
+  const PASSWORD_ECHO_GRACE_MS = 150
+  const PASSWORD_PROMPT_RE = /(pass(word|wort)|passphrase|密码|密碼|口令|パスワード|비밀번호|пароль|contraseña|senha|mot de passe)[^:：]*[:：]\s*$/i
 
   // Set when Tab or Up/Down redraws the line through the shell (completion
   // echo or history recall). That echo never passes through handleInput, so
@@ -96,25 +109,81 @@ export function useTerminalInput(terminal: Terminal | null, options: UseTerminal
     return false
   }
 
+  // Approximate terminal-cell width of one code point, used to convert a
+  // screen column back into a character index in the line model.
+  function charCellWidth(char: string): number {
+    if (/\p{Mark}/u.test(char)) return 0
+    const cp = char.codePointAt(0) ?? 0
+    if (
+      cp >= 0x1100 && (
+        cp <= 0x115f ||
+        cp === 0x2329 || cp === 0x232a ||
+        (cp >= 0x2e80 && cp <= 0xa4cf && cp !== 0x303f) ||
+        (cp >= 0xac00 && cp <= 0xd7a3) ||
+        (cp >= 0xf900 && cp <= 0xfaff) ||
+        (cp >= 0xfe10 && cp <= 0xfe19) ||
+        (cp >= 0xfe30 && cp <= 0xfe6f) ||
+        (cp >= 0xff00 && cp <= 0xff60) ||
+        (cp >= 0xffe0 && cp <= 0xffe6) ||
+        (cp >= 0x1f300 && cp <= 0x1f64f) ||
+        (cp >= 0x1f900 && cp <= 0x1f9ff) ||
+        (cp >= 0x20000 && cp <= 0x3fffd)
+      )
+    ) return 2
+    return 1
+  }
+
+  function displayCellWidth(text: string): number {
+    let cells = 0
+    for (const char of Array.from(text)) cells += charCellWidth(char)
+    return cells
+  }
+
+  function cellOffsetToCharIndex(text: string, cells: number): number {
+    if (cells <= 0) return 0
+    let used = 0
+    let index = 0
+    for (const char of Array.from(text)) {
+      const width = charCellWidth(char)
+      if (used + width > cells) break
+      used += width
+      index += char.length
+      if (used === cells) break
+    }
+    return index
+  }
+
   // Splits one screen row into prompt + typed command, or null when the row
   // is not a prompt row. Returns { command: '' } for an idle prompt so the
   // caller stops there instead of scanning older output rows.
-  function parsePromptRow(text: string): { command: string } | null {
+  function parsePromptRow(text: string): { command: string; prefixEnd: number } | null {
     const attached = text.match(new RegExp(`^(.+?)(${PROMPT_END})(?:\\s+|$)(.*)$`))
     if (attached && looksLikePrompt(attached[1], attached[2])) {
-      return { command: attached[3].trim() }
+      return {
+        command: attached[3].trim(),
+        prefixEnd: text.length - attached[3].length,
+      }
     }
     // Bare "$ cmd" / "% cmd" prompt (no user@host prefix). `#` is left out:
     // "# comment" is a shell comment, not a root prompt.
     const bare = text.match(/^([$%])(?:\s+|$)(.*)$/)
-    if (bare) return { command: bare[2].trim() }
+    if (bare) {
+      return {
+        command: bare[2].trim(),
+        prefixEnd: text.length - bare[2].length,
+      }
+    }
     return null
   }
 
   // Reads the command from the input row under the cursor. Only the row that
   // starts with a real prompt (plus its wrapped continuation rows) is read —
   // never arbitrary rows above it, which belong to program output.
-  function getCurrentCommandFromTerminal(): string | null {
+  //
+  // cursorIndex comes from the real terminal cursor, not the command length:
+  // zsh's prefix history recall (up-line-or-history) and mid-line edits leave
+  // the cursor inside the line, with real command text after it.
+  function getCurrentInputFromTerminal(): { command: string; cursorIndex: number } | null {
     if (!terminal) return null
     try {
       const buffer = (terminal as any).buffer?.active
@@ -137,7 +206,8 @@ export function useTerminalInput(terminal: Terminal | null, options: UseTerminal
       }
       const topLine = buffer.getLine(top)
       if (!topLine) return null
-      const parsed = parsePromptRow(stripAnsi(topLine.translateToString().trim()))
+      const topText = stripAnsi(topLine.translateToString().trim())
+      const parsed = parsePromptRow(topText)
       if (!parsed) return null
 
       let full = parsed.command
@@ -148,7 +218,27 @@ export function useTerminalInput(terminal: Terminal | null, options: UseTerminal
       }
       if (!full || full.includes('__AI_DONE_')) return null
       if (full.length > MAX_COMMAND_LENGTH) return null
-      return full
+
+      let cursorIndex = full.length
+      const cursorX = typeof buffer.cursorX === 'number' ? buffer.cursorX : null
+      if (cursorX !== null) {
+        let cellsBeforeCursor: number
+        if (top === cursorRow) {
+          const promptCells = displayCellWidth(topText.slice(0, parsed.prefixEnd))
+          cellsBeforeCursor = cursorX - promptCells
+        } else {
+          cellsBeforeCursor = displayCellWidth(parsed.command)
+          for (let y = top + 1; y < cursorRow; y++) {
+            const row = buffer.getLine(y)
+            if (!row) break
+            cellsBeforeCursor += displayCellWidth(stripAnsi(row.translateToString().trim()))
+          }
+          cellsBeforeCursor += cursorX
+        }
+        cellsBeforeCursor = Math.max(0, cellsBeforeCursor)
+        cursorIndex = Math.max(0, Math.min(full.length, cellOffsetToCharIndex(full, cellsBeforeCursor)))
+      }
+      return { command: full, cursorIndex }
     } catch {
       // Ignore errors
     }
@@ -166,7 +256,88 @@ export function useTerminalInput(terminal: Terminal | null, options: UseTerminal
     currentTokenRaw.value = beforeCursor
   }
 
-  let lastTerminalCursorX = -1
+  function readCursorX(): number | null {
+    if (!terminal) return null
+    try {
+      const x = (terminal as any)._core?.buffer?.x
+      return typeof x === 'number' ? x : null
+    } catch {
+      return null
+    }
+  }
+
+  function readCursorRowText(): string {
+    if (!terminal) return ''
+    try {
+      const active = (terminal as any).buffer?.active
+      if (!active) return ''
+      const baseY = active.baseY ?? 0
+      const relY = typeof active.cursorY === 'number' ? active.cursorY : active.y
+      if (typeof relY !== 'number') return ''
+      return active.getLine?.(baseY + relY)?.translateToString?.(true) ?? ''
+    } catch {
+      return ''
+    }
+  }
+
+  function clearPasswordCheck() {
+    if (passwordCheckTimer !== null) {
+      clearTimeout(passwordCheckTimer)
+      passwordCheckTimer = null
+    }
+  }
+
+  function resetPasswordState() {
+    clearPasswordCheck()
+    lineStartCursorX = null
+    lineEchoObserved = false
+    isPasswordPrompt = false
+  }
+
+  // First printable character of a line: remember where the prompt left the
+  // cursor. Known password prompts are recognised from the prompt row right
+  // away; any other echo-off prompt is caught by the cursor check below.
+  function beginLineTracking() {
+    clearPasswordCheck()
+    lineEchoObserved = false
+    isPasswordPrompt = false
+    lineStartCursorX = readCursorX()
+    if (PASSWORD_PROMPT_RE.test(readCursorRowText())) {
+      isPasswordPrompt = true
+      lineEchoObserved = true
+    }
+  }
+
+  function observeCursorX(cursorX: number) {
+    if (lineStartCursorX === null || lineEchoObserved) return
+    if (cursorX !== lineStartCursorX) {
+      // The shell echoed input and the cursor advanced: echo is on.
+      lineEchoObserved = true
+      clearPasswordCheck()
+      isPasswordPrompt = false
+      options.onEchoObserved?.()
+    }
+  }
+
+  function schedulePasswordCheck() {
+    if (passwordCheckTimer !== null || lineStartCursorX === null || lineEchoObserved) return
+    passwordCheckTimer = setTimeout(() => {
+      passwordCheckTimer = null
+      if (lineStartCursorX === null || lineEchoObserved) return
+      const x = readCursorX()
+      if (x !== null && x === lineStartCursorX) {
+        isPasswordPrompt = true
+      }
+    }, PASSWORD_ECHO_GRACE_MS)
+  }
+
+  let cursorMoveDispose: { dispose(): void } | null = null
+  if (terminal && typeof (terminal as any).onCursorMove === 'function') {
+    cursorMoveDispose = (terminal as any).onCursorMove(() => {
+      const x = readCursorX()
+      if (x !== null) observeCursorX(x)
+    })
+  }
 
   function updateCursorPosition() {
     if (!terminal) {
@@ -189,13 +360,11 @@ export function useTerminalInput(terminal: Terminal | null, options: UseTerminal
         const belowY = (cursorY + 1) * cellHeight
         cursorPixelPos.value = { x, y: belowY }
       }
-      // Echo off (password mode): local buffer grew but terminal cursor didn't.
-      if (lineChars.value.length > 0 && cursorX === lastTerminalCursorX && cursorX >= 0) {
-        isPasswordPrompt = true
-      } else if (cursorX !== lastTerminalCursorX) {
-        isPasswordPrompt = false
-      }
-      lastTerminalCursorX = cursorX
+      // Echo off (password mode): the local buffer grew but the terminal
+      // cursor is still at the line-start column. The grace timer keeps a
+      // lagging echo (fast typing over SSH) from being mistaken for it.
+      observeCursorX(cursorX)
+      if (lineChars.value.length > 0) schedulePasswordCheck()
     } catch {
       const el = terminal.element
       if (el) {
@@ -322,11 +491,13 @@ export function useTerminalInput(terminal: Terminal | null, options: UseTerminal
         }
       } else if (code >= 32) {
         // Support all printable characters including CJK
+        if (lineChars.value.length === 0) beginLineTracking()
         lineChars.value.splice(cursorIndex.value, 0, char)
         cursorIndex.value++
         editedInChunk = true
       }
     }
+    if (lineChars.value.length === 0) resetPasswordState()
     updateToken()
     // Coalesce cursor position update to next paint frame via rAF. The
     // suggestion popup only needs roughly correct placement, so per-keystroke
@@ -342,15 +513,17 @@ export function useTerminalInput(terminal: Terminal | null, options: UseTerminal
   }
 
   // Re-read the input line from the terminal buffer after a shell completion
-  // echo or history recall. getCurrentCommandFromTerminal parses the input
-  // row the same way the Enter fallback does; returning null keeps the
-  // current estimate — no worse than before.
+  // echo or history recall. getCurrentInputFromTerminal parses the input row
+  // the same way the Enter fallback does; returning null keeps the current
+  // estimate — no worse than before.
   function syncFromTerminal() {
     if (isPasswordPrompt) return
-    const command = getCurrentCommandFromTerminal()
-    if (command === null) return
-    lineChars.value = Array.from(command)
-    cursorIndex.value = command.length
+    const input = getCurrentInputFromTerminal()
+    if (input === null) return
+    lineChars.value = Array.from(input.command)
+    cursorIndex.value = input.cursorIndex
+    // The line now comes from the shell's own redraw, not from our keystrokes.
+    resetPasswordState()
     updateToken()
   }
 
@@ -375,8 +548,8 @@ export function useTerminalInput(terminal: Terminal | null, options: UseTerminal
   function getSubmittedCommand(): string | null {
     if (!tracksShellInput || isPasswordPrompt) return null
     if (pendingLineResync) {
-      const fromScreen = getCurrentCommandFromTerminal()
-      if (fromScreen) return fromScreen
+      const fromScreen = getCurrentInputFromTerminal()
+      if (fromScreen?.command) return fromScreen.command
     }
     const typed = lineChars.value.join('')
     if (typed.length > 0) {
@@ -384,7 +557,7 @@ export function useTerminalInput(terminal: Terminal | null, options: UseTerminal
       if (!command || command.length > MAX_COMMAND_LENGTH) return null
       return command
     }
-    const command = getCurrentCommandFromTerminal()
+    const command = getCurrentInputFromTerminal()?.command
     if (!command || command.includes('__AI_DONE_')) return null
     return command
   }
@@ -422,6 +595,21 @@ export function useTerminalInput(terminal: Terminal | null, options: UseTerminal
     currentToken.value = ''
     currentTokenRaw.value = ''
     pendingLineResync = false
+    resetPasswordState()
+    if (lineResyncTimer !== null) {
+      clearTimeout(lineResyncTimer)
+      lineResyncTimer = null
+    }
+  }
+
+  function dispose() {
+    resetPasswordState()
+    cursorMoveDispose?.dispose()
+    cursorMoveDispose = null
+    if (cursorPosRAF !== null) {
+      cancelAnimationFrame(cursorPosRAF)
+      cursorPosRAF = null
+    }
     if (lineResyncTimer !== null) {
       clearTimeout(lineResyncTimer)
       lineResyncTimer = null
@@ -450,5 +638,6 @@ export function useTerminalInput(terminal: Terminal | null, options: UseTerminal
     clearBuffer,
     isInAlternateScreen,
     isPasswordMode,
+    dispose,
   }
 }

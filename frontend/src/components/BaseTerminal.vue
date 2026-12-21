@@ -60,72 +60,72 @@
     <!-- Terminal context menu -->
     <Menu ref="terminalMenuRef" v-model:visible="terminalMenuVisible">
       <!-- ① 剪贴板 -->
-      <MenuItem :class="{ disabled: !menu.hasSelection.value }" :shortcut="menuShortcut('copy')" @click="menu.copySelection">
+      <MenuItem iconic :icon="Copy" :class="{ disabled: !menu.hasSelection.value }" :shortcut="menuShortcut('copy')" @click="menu.copySelection">
         {{ t('common.copy') }}
       </MenuItem>
-      <MenuItem :class="{ disabled: !menu.hasSelection.value }" @click="menu.copySingleLine">{{ t('terminal.copySingleLine') }}</MenuItem>
-      <MenuItem :class="{ disabled: !menu.hasSelection.value }" @click="menu.copyAndPaste">
+      <MenuItem iconic :icon="TextSelect" :class="{ disabled: !menu.hasSelection.value }" @click="menu.copySingleLine">{{ t('terminal.copySingleLine') }}</MenuItem>
+      <MenuItem iconic :icon="ClipboardCopy" :class="{ disabled: !menu.hasSelection.value }" @click="menu.copyAndPaste">
         {{ t('terminal.copyAndPaste') }}
       </MenuItem>
-      <MenuItem :shortcut="menuShortcut('paste')" @click="menu.pasteFromClipboard">
+      <MenuItem iconic :icon="ClipboardPaste" :shortcut="menuShortcut('paste')" @click="menu.pasteFromClipboard">
         {{ t('common.paste') }}
       </MenuItem>
-      <MenuItem @click="menu.selectAll">
+      <MenuItem iconic :icon="BoxSelect" @click="menu.selectAll">
         {{ t('terminal.selectAll') }}
       </MenuItem>
-      <MenuItem :class="{ disabled: !menu.hasSelection.value }" @click="menu.askAI">
+      <MenuItem iconic :icon="Sparkles" :class="{ disabled: !menu.hasSelection.value }" @click="menu.askAI">
         {{ t('terminal.askAI') }}
       </MenuItem>
 
       <!-- ② 查找 / 视图 / 记录 -->
       <MenuDivider />
-      <MenuItem :shortcut="menuShortcut('terminalSearch')" @click="triggerSearch">
+      <MenuItem iconic :icon="Search" :shortcut="menuShortcut('terminalSearch')" @click="triggerSearch">
         {{ t('terminal.searchText') }}
       </MenuItem>
-      <MenuSubmenu :label="t('terminal.display')">
-        <MenuItem :shortcut="menuShortcut('toggleLineNumbers')" @click="toggleLineNumbers">
+      <MenuSubmenu :label="t('terminal.display')" :icon="Eye">
+        <MenuItem iconic :icon="ListOrdered" :shortcut="menuShortcut('toggleLineNumbers')" @click="toggleLineNumbers">
           {{ showLineNumbers ? t('settings.hideLineNumbers') : t('settings.showLineNumbers') }}
         </MenuItem>
-        <MenuItem :shortcut="menuShortcut('toggleTimestamps')" @click="toggleTimestamps">
+        <MenuItem iconic :icon="Clock" :shortcut="menuShortcut('toggleTimestamps')" @click="toggleTimestamps">
           {{ showTimestamps ? t('settings.hideTimestamps') : t('settings.showTimestamps') }}
         </MenuItem>
       </MenuSubmenu>
-      <MenuSubmenu :label="t('terminal.clearScreen')">
-        <MenuItem :shortcut="menuShortcut('resetOutput')" @click="menu.closeMenu(); resetTerminalOutput()">{{ t('terminal.resetOutput') }}</MenuItem>
-        <MenuItem :shortcut="menuShortcut('clearScrollback')" @click="menu.closeMenu(); clearScrollback()">{{ t('terminal.clearScrollback') }}</MenuItem>
+      <MenuSubmenu :label="t('terminal.clearScreen')" :icon="Eraser">
+        <MenuItem iconic :icon="RotateCcw" :shortcut="menuShortcut('resetOutput')" @click="menu.closeMenu(); resetTerminalOutput()">{{ t('terminal.resetOutput') }}</MenuItem>
+        <MenuItem iconic :icon="Trash2" :shortcut="menuShortcut('clearScrollback')" @click="menu.closeMenu(); clearScrollback()">{{ t('terminal.clearScrollback') }}</MenuItem>
       </MenuSubmenu>
       <!-- Web keeps only export from the group below: the log/record entries
            are worker-disk features. -->
-      <MenuItem v-if="webServerMode" @click="menu.closeMenu(); exportContent()">{{ t('terminal.export') }}</MenuItem>
-      <MenuSubmenu v-if="!webServerMode" :label="t('session.logRecordMenu')">
-        <MenuItem v-if="supportsOutputLog" @click="menu.closeMenu(); toggleOutputLog()">
+      <MenuItem v-if="webServerMode" iconic :icon="Download" @click="menu.closeMenu(); exportContent()">{{ t('terminal.export') }}</MenuItem>
+      <MenuSubmenu v-if="!webServerMode" :label="t('session.logRecordMenu')" :icon="FileText">
+        <MenuItem v-if="supportsOutputLog" iconic :icon="isOutputLogOn ? CircleStop : CirclePlay" @click="menu.closeMenu(); toggleOutputLog()">
           {{ isOutputLogOn ? t('session.stopLog') : t('session.startLog') }}
         </MenuItem>
-        <MenuItem v-if="supportsOutputLog" @click="menu.closeMenu(); openLogDir()">
+        <MenuItem v-if="supportsOutputLog" iconic :icon="FolderOpen" @click="menu.closeMenu(); openLogDir()">
           {{ t('session.openLogDir') }}
         </MenuItem>
         <MenuDivider />
-        <MenuItem @click="menu.closeMenu(); exportContent()">{{ t('terminal.export') }}</MenuItem>
+        <MenuItem iconic :icon="Download" @click="menu.closeMenu(); exportContent()">{{ t('terminal.export') }}</MenuItem>
         <MenuDivider />
-        <MenuItem @click="toggleRecording">{{ recordingActive ? t('record.stop') : t('record.start') }}</MenuItem>
-        <MenuItem @click="openRecordList">{{ t('record.openList') }}</MenuItem>
+        <MenuItem iconic :icon="recordingActive ? CircleStop : CirclePlay" @click="toggleRecording">{{ recordingActive ? t('record.stop') : t('record.start') }}</MenuItem>
+        <MenuItem iconic :icon="ListVideo" @click="openRecordList">{{ t('record.openList') }}</MenuItem>
       </MenuSubmenu>
 
       <!-- ④ 连接功能（SSH） -->
       <MenuDivider />
-      <MenuSubmenu v-if="isSsh && connectFileMenuKey(panel?.config)" :label="t('terminal.transfer')">
-        <MenuItem @click="openSftp">{{ t(connectFileMenuKey(panel?.config)) }}</MenuItem>
-        <MenuItem @click="uploadFileRz">{{ t('terminal.uploadFileRz') }}</MenuItem>
+      <MenuSubmenu v-if="isSsh && connectFileMenuKey(panel?.config)" :label="t('terminal.transfer')" :icon="ArrowLeftRight">
+        <MenuItem iconic :icon="FolderOpen" @click="openSftp">{{ t(connectFileMenuKey(panel?.config)) }}</MenuItem>
+        <MenuItem iconic :icon="Upload" @click="uploadFileRz">{{ t('terminal.uploadFileRz') }}</MenuItem>
       </MenuSubmenu>
-      <MenuItem v-if="isSsh" @click="openMonitor">{{ t('sidebar.connectMonitor') }}</MenuItem>
+      <MenuItem v-if="isSsh" iconic :icon="Activity" @click="openMonitor">{{ t('sidebar.connectMonitor') }}</MenuItem>
     </Menu>
 
     <!-- Gutter context menu — right-click on the line-number/time columns -->
     <Menu ref="gutterMenuRef" v-model:visible="gutterMenuVisible">
-      <MenuItem :shortcut="menuShortcut('toggleLineNumbers')" @click="toggleLineNumbers">
+      <MenuItem iconic :icon="ListOrdered" :shortcut="menuShortcut('toggleLineNumbers')" @click="toggleLineNumbers">
         {{ showLineNumbers ? t('settings.hideLineNumbers') : t('settings.showLineNumbers') }}
       </MenuItem>
-      <MenuItem :shortcut="menuShortcut('toggleTimestamps')" @click="toggleTimestamps">
+      <MenuItem iconic :icon="Clock" :shortcut="menuShortcut('toggleTimestamps')" @click="toggleTimestamps">
         {{ showTimestamps ? t('settings.hideTimestamps') : t('settings.showTimestamps') }}
       </MenuItem>
     </Menu>
@@ -219,7 +219,7 @@ import {
 } from '../services/terminalManager'
 import { getXtermTheme } from '../composables/useTerminal'
 import { createKeystrokeReorder } from '../utils/imeKeystrokeOrder'
-import { installGhostText, pickGhostSuggestion, type GhostText } from '../utils/terminalGhostText'
+import { cursorCellHasContent, installGhostText, pickGhostSuggestion, type GhostText } from '../utils/terminalGhostText'
 import { resolveXtermBackground, applyTerminalBgVar, resolveTerminalThemeName } from '../composables/useTerminalTheme'
 import { stripCursorBlink } from '../utils/cursor'
 import { applyBackspaceKey } from '../utils/terminalOptions'
@@ -247,7 +247,7 @@ import { commandFromScreenLine } from '../services/passwordPrompt'
 import { getSessionRecorder, maybeWarnSensitive } from '../services/terminalRecorder'
 import { Events } from '@wailsio/runtime'
 import type { ISearchOptions } from '@xterm/addon-search'
-import { CaseSensitive, ChevronUp, ChevronDown, Regex, WholeWord, X } from '@lucide/vue'
+import { CaseSensitive, ChevronUp, ChevronDown, Regex, WholeWord, X, Copy, TextSelect, ClipboardCopy, ClipboardPaste, BoxSelect, Sparkles, Search, Eye, ListOrdered, Clock, Eraser, RotateCcw, Trash2, Download, FileText, FolderOpen, Upload, ArrowLeftRight, Activity, CirclePlay, CircleStop, ListVideo } from '@lucide/vue'
 
 const props = defineProps<{
   mode: 'ssh' | 'sftp' | 'local'
@@ -760,8 +760,12 @@ function getSelection(): string {
 // onMounted, and a computed first read before that would cache null with no
 // reactive dependencies and never re-evaluate.
 function ghostSuggestion(): SuggestionItem | null {
-  if (!terminalInput) return null
+  if (!terminalInput || !terminal) return null
   if (!terminalInput.isAtLineEnd() || terminalInput.isPasswordMode()) return null
+  // The line model can lag behind the shell (prefix history recall keeps the
+  // cursor mid-line, shells draw their own inline suggestion at the cursor).
+  // Never paint over text the screen already holds.
+  if (cursorCellHasContent(terminal)) return null
   // The popup and the hint coexist: the list floats below (or above) the
   // cursor line, the hint draws after the cursor on the line itself, so
   // neither covers the other.
@@ -914,7 +918,7 @@ async function applySuggestion(item: ReturnType<typeof suggestions.getSelectedIt
       // Any further keystroke re-derives the token from the echo anyway.
       terminalInput.currentToken.value = accepted.trim()
       terminalInput.currentTokenRaw.value = accepted
-      suggestions.updateSuggestions(terminalInput.currentToken.value, settingsStore.settings.terminal.aiTranscription, props.mode === 'local', terminalInput.currentTokenRaw.value, true, settingsStore.settings.terminal.suggestionMinChars ?? 1)
+      suggestions.updateSuggestions(terminalInput.currentToken.value, settingsStore.settings.terminal.aiTranscription, props.mode === 'local', terminalInput.currentTokenRaw.value, true, settingsStore.settings.terminal.suggestionMinChars ?? 1, settingsStore.settings.terminal.suggestionShowHistory ?? true, settingsStore.settings.terminal.suggestionShowQuickCommand ?? true, settingsStore.settings.terminal.suggestionShowBuiltin ?? true)
       return
     }
   }
@@ -1558,6 +1562,11 @@ onMounted(() => {
       onLineResync: () => {
         scheduleGhostText()
       },
+      onEchoObserved: () => {
+        // The echo arrived after the hint timer already ran (slow link): the
+        // hint was suppressed as a possible password prompt, so re-evaluate.
+        if (!ghostTimer) refreshGhostText()
+      },
     })
     suggestions.loadHistory()
     // The login shell's history is this machine's, so it only makes sense for
@@ -1805,7 +1814,7 @@ onMounted(() => {
           const isPrintable = data.length > 0 && !/[\x00-\x1f\x7f]/.test(data)
           if (!wasVisible && !isPrintable) return
           if (terminalInput.isAtLineEnd() && terminalInput.currentToken.value && !terminalInput.isPasswordMode()) {
-            suggestions.updateSuggestions(terminalInput.currentToken.value, settingsStore.settings.terminal.aiTranscription, props.mode === 'local', terminalInput.currentTokenRaw.value, popupOn, settingsStore.settings.terminal.suggestionMinChars ?? 1)
+            suggestions.updateSuggestions(terminalInput.currentToken.value, settingsStore.settings.terminal.aiTranscription, props.mode === 'local', terminalInput.currentTokenRaw.value, popupOn, settingsStore.settings.terminal.suggestionMinChars ?? 1, settingsStore.settings.terminal.suggestionShowHistory ?? true, settingsStore.settings.terminal.suggestionShowQuickCommand ?? true, settingsStore.settings.terminal.suggestionShowBuiltin ?? true)
           } else {
             suggestions.close()
           }
@@ -2368,6 +2377,7 @@ watch(() => props.sessionId, (newId, oldId) => {
     // cursor position tracking returns {0,0}, pinning the suggestion
     // popup to the top-left corner.
     if (props.mode === 'ssh' || props.mode === 'local') {
+      terminalInput?.dispose()
       terminalInput = useTerminalInput(terminal, {
         mode: props.mode,
         sessionId: newId,
@@ -2376,6 +2386,9 @@ watch(() => props.sessionId, (newId, oldId) => {
         },
         onLineResync: () => {
           scheduleGhostText()
+        },
+        onEchoObserved: () => {
+          if (!ghostTimer) refreshGhostText()
         },
       })
       suggestions.loadHistory()
@@ -2574,6 +2587,8 @@ onUnmounted(() => {
   }
   ghostText?.dispose()
   ghostText = null
+  terminalInput?.dispose()
+  terminalInput = null
   resizeObserver?.disconnect()
   intersectionObserver?.disconnect()
   touchPanStop()

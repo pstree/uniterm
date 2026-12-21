@@ -73,7 +73,14 @@ type App struct {
 	forceStartMCP        bool
 	deepLinkMu           stdsync.Mutex
 	deepLinkReady        bool
-	pendingDeepLink      *DeepLinkAction
+	pendingDeepLinks     []DeepLinkAction
+	// launchEcho holds the launch URLs parsed from argv during cold start.
+	// Windows/Linux deliver a single URL argument both in os.Args and (via
+	// Wails) as an ApplicationLaunchedWithUrl event, so the event is matched
+	// against this set and dropped instead of opening the link twice. Cleared
+	// once the frontend is ready.
+	launchEchoMu stdsync.Mutex
+	launchEcho   map[string]struct{}
 	connectionStore      *store.ConnectionStore
 	jdbcPluginStore      *store.JDBCPluginStore
 	aiSessionStore       *store.AISessionStore
@@ -167,7 +174,7 @@ type App struct {
 	mcpApprovals   map[string]chan mcpApprovalVerdict
 	mcpApprovalsMu stdsync.Mutex
 	// Token hot-reload cache: mcp.json mtime → parsed token map.
-	mcpTokenCacheMu    stdsync.Mutex
+	mcpTokenCacheMu    stdsync.RWMutex
 	mcpTokenCache      map[string]mcp.TokenInfo
 	mcpTokenCacheMtime time.Time
 
@@ -215,6 +222,7 @@ type App struct {
 	customLogDir         string
 	sessionLogFilename   string
 	sessionLogAutoStart  bool
+	sessionLogTimestamps bool
 	sessionLogSettingsMu stdsync.RWMutex
 
 	// errCh accumulates non-fatal init failures during startup() so the
@@ -479,6 +487,7 @@ func (a *App) initStores(dataDir string, upgrade bool) {
 			a.SetDefaultSessionLogDir(settings.Terminal.SessionLogDir)
 			a.setSessionLogFilename(settings.Terminal.SessionLogFilename)
 			a.setSessionLogAutoStart(settings.Terminal.SessionLogAutoStart != nil && *settings.Terminal.SessionLogAutoStart)
+			a.setSessionLogTimestamps(settings.Terminal.SessionLogTimestamps != nil && *settings.Terminal.SessionLogTimestamps)
 		}
 	}
 
@@ -2279,6 +2288,7 @@ func (a *App) SaveSettings(settings store.AppSettings) error {
 		a.SetDefaultSessionLogDir(settings.Terminal.SessionLogDir)
 		a.setSessionLogFilename(settings.Terminal.SessionLogFilename)
 		a.setSessionLogAutoStart(settings.Terminal.SessionLogAutoStart != nil && *settings.Terminal.SessionLogAutoStart)
+		a.setSessionLogTimestamps(settings.Terminal.SessionLogTimestamps != nil && *settings.Terminal.SessionLogTimestamps)
 		a.triggerAutoSync()
 		// Re-apply the global show/hide hotkey so binding changes (and the
 		// enable switch) take effect immediately. No-op when unchanged.
@@ -3826,11 +3836,23 @@ func (a *App) testContainerConnection(config session.ConnectionConfig) (string, 
 		return "", err
 	}
 	rt := container.Runtime(config.ContainerRuntime)
+	mode, err := container.ParseRunMode(config.ContainerRunMode)
+	if err != nil {
+		return "", err
+	}
 
 	if config.ContainerTransport == "local" {
+		if mode.UsesSudo() && goruntime.GOOS != "linux" {
+			return "", fmt.Errorf("sudo run mode is only supported for local container connections on Linux")
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		runner := container.NewLocalRunner()
+		runner := container.NewLocalRunnerWithMode(mode)
+		if mode.UsesSudo() {
+			if err := container.ValidateSudo(ctx, runner); err != nil {
+				return "", err
+			}
+		}
 		if err := container.ValidateRuntime(ctx, rt, runner); err != nil {
 			return "", err
 		}
@@ -3881,7 +3903,12 @@ func (a *App) testContainerConnection(config session.ConnectionConfig) (string, 
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	runner := container.NewSSHRunner(client)
+	runner := container.NewSSHRunnerWithMode(client, mode)
+	if mode.UsesSudo() {
+		if err := container.ValidateSudo(ctx, runner); err != nil {
+			return "", err
+		}
+	}
 	if err := container.ValidateRuntime(ctx, rt, runner); err != nil {
 		return "", err
 	}
