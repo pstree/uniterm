@@ -34,6 +34,10 @@ type TerminalSettings struct {
 	InlineHint       *bool  `json:"inlineHint"`
 	AiTranscription  *bool  `json:"aiTranscription"`
 	HighlightEnabled *bool  `json:"highlightEnabled"`
+	// HighlightColors maps a highlight category (url, host, path, …) to an
+	// ANSI palette key (blue, brightBlue, red, …). Missing categories use the
+	// frontend defaults.
+	HighlightColors map[string]string `json:"highlightColors,omitempty"`
 	// SuggestionMinChars: suggestions stay silent until this many characters
 	// are on the line (issue #576). 0/absent reads as 1 on the frontend.
 	SuggestionMinChars int `json:"suggestionMinChars,omitempty"`
@@ -367,10 +371,12 @@ type AppSettings struct {
 	// MinimizeToTray sends the minimize button to the tray instead of the
 	// taskbar (issue #1556): tabs and sessions keep running, restore via the
 	// tray icon — which is forced on while this is enabled so the hidden
-	// window stays recoverable. Close paths are untouched and keep quitting.
-	// Pointer + omitempty so settings.json written by older builds still
-	// loads; nil means "off" (minimise as usual).
+	// window stays recoverable. Pointer + omitempty so settings.json written
+	// by older builds still loads; nil means "off" (minimise as usual).
 	MinimizeToTray *bool `json:"minimizeToTray,omitempty"`
+	// CloseToTray hides the main window to the tray instead of quitting when
+	// it is closed; exit fully from the tray menu. Windows desktop only.
+	CloseToTray bool `json:"closeToTray,omitempty"`
 	// HostListMenuStyle selects how the host list opens the connection
 	// menu: "button" (hover buttons) or "rightclick". Empty means the
 	// frontend falls back to `button`.
@@ -392,15 +398,14 @@ type AppSettings struct {
 	// frontend defaults" (everything enabled).
 	MonitorSections map[string]bool `json:"monitorSections,omitempty"`
 	// SidebarTabs toggles which connection-sidebar tab icons are visible,
-	// keyed by view id (connections/files/monitor/tunnels/quickCommands/
-	// history/personalization). "connections" is always shown in the UI and
-	// never hidden. Pointer + omitempty so settings.json written by older
-	// builds (which lack this field) still load; a nil map means "use the
-	// frontend defaults" (everything visible).
+	// keyed by view id (see SIDEBAR_TAB_ORDER in the frontend).
+	// "connections" is always shown in the UI and never hidden. Pointer +
+	// omitempty so settings.json written by older builds (which lack this
+	// field) still load; a nil map means "use the frontend defaults"
+	// (everything visible).
 	SidebarTabs map[string]bool `json:"sidebarTabs,omitempty"`
-	// PanelLocations maps sidebar view id (connections/files/monitor/
-	// tunnels/quickCommands/history/personalization) to its dock position:
-	// "sidebar" or "bottom". Nil means "use the frontend defaults"
+	// PanelLocations maps a sidebar view id to its dock position:
+	// "sidebar", "right" or "bottom". Nil means "use the frontend defaults"
 	// (PANEL_LOCATION_DEFAULTS).
 	PanelLocations map[string]string `json:"panelLocations,omitempty"`
 	// PanelOrder is the global tab order across both docks (view ids);
@@ -669,7 +674,6 @@ func defaultKeyboard() map[string]KeyBinding {
 		"toggleSidebar":    {Ctrl: true, Shift: true, Alt: false, Key: "h"},
 		"focusTerminal":    {Ctrl: true, Shift: true, Alt: false, Key: "j"},
 		"focusAI":          {Ctrl: true, Shift: true, Alt: false, Key: "k"},
-		"lockAI":           {Ctrl: true, Shift: true, Alt: false, Key: "l"},
 		"duplicateSession": {Ctrl: true, Shift: true, Alt: false, Key: "d"},
 		"closePanel":       {Ctrl: true, Shift: true, Alt: false, Key: "q"},
 		"navigatePrev":     {Ctrl: false, Shift: false, Alt: true, Key: "arrowleft"},
