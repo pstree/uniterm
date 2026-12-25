@@ -20,16 +20,45 @@
       </Menu>
     </div>
 
+    <!-- Group tabs (buttons style, grouped commands, no active search) -->
+    <div v-if="showAsTabs" class="qc-tabs" role="tablist">
+      <div
+        v-for="group in store.groups"
+        :key="group.id"
+        class="qc-tab"
+        role="tab"
+        :aria-selected="effectiveTabId === group.id"
+        :class="{ active: effectiveTabId === group.id, 'drag-over': dragOverGroupId === group.id }"
+        @click="selectTab(group.id)"
+        @contextmenu.prevent="onGroupContextMenu($event, group)"
+        @dragover="onGroupHeaderDragOver($event, group.id)"
+        @dragleave="onGroupHeaderDragLeave($event, group.id)"
+        @drop="onGroupHeaderDrop($event, group.id)"
+      >{{ group.name }}</div>
+      <div
+        v-if="hasUngroupedCommands"
+        class="qc-tab"
+        role="tab"
+        :aria-selected="effectiveTabId === '__ungrouped__'"
+        :class="{ active: effectiveTabId === '__ungrouped__', 'drag-over': dragOverGroupId === '__ungrouped__' }"
+        @click="selectTab('__ungrouped__')"
+        @dragover="onGroupHeaderDragOver($event, '__ungrouped__')"
+        @dragleave="onGroupHeaderDragLeave($event, '__ungrouped__')"
+        @drop="onGroupHeaderDrop($event, '__ungrouped__')"
+      >{{ t('quickCommands.noGroup') }}</div>
+    </div>
+
     <!-- Command list -->
     <div class="qc-list" :class="{ 'qc-buttons': isButtonMode }" ref="listRef" tabindex="0" @keydown="onListKeydown">
       <template v-for="group in store.groups" :key="group.id">
         <div
+          v-if="!showAsTabs"
           class="qc-group-header"
           :class="[groupDropClasses(group.id), { 'drag-over': dragOverGroupId === group.id }]"
-          draggable="true"
+          :draggable="!isButtonMode"
           @dragstart.stop="onGroupDragStart($event, group)"
           @dragend="onDragEnd"
-          @click="toggleGroup(group.id)"
+          @click="onGroupHeaderClick(group.id)"
           @contextmenu.prevent="onGroupContextMenu($event, group)"
           @dragover="onGroupHeaderDragOver($event, group.id)"
           @dragleave="onGroupHeaderDragLeave($event, group.id)"
@@ -43,7 +72,7 @@
 
         </div>
 
-        <template v-if="expandedGroups.has(group.id)">
+        <template v-if="showAsTabs ? effectiveTabId === group.id : expandedGroups.has(group.id)">
           <div
             v-for="cmd in store.getCommandsByGroup(group.id).filter(matchesSearch)"
             :key="cmd.id"
@@ -126,9 +155,10 @@
       <!-- Virtual (No Group) group - only when real groups exist -->
       <template v-if="store.groups.length > 0 && store.getCommandsByGroup(undefined).filter(matchesSearch).length > 0">
         <div
+          v-if="!showAsTabs"
           class="qc-group-header"
           :class="[{ 'drag-over': dragOverGroupId === '__ungrouped__' }]"
-          @click="toggleGroup('__ungrouped__')"
+          @click="onGroupHeaderClick('__ungrouped__')"
           @dragover="onGroupHeaderDragOver($event, '__ungrouped__')"
           @dragleave="onGroupHeaderDragLeave($event, '__ungrouped__')"
           @drop="onGroupHeaderDrop($event, '__ungrouped__')"
@@ -139,7 +169,7 @@
           </span>
           <span class="qc-group-name">{{ t('quickCommands.noGroup') }}</span>
         </div>
-        <template v-if="expandedGroups.has('__ungrouped__')">
+        <template v-if="showAsTabs ? effectiveTabId === '__ungrouped__' : expandedGroups.has('__ungrouped__')">
           <div
             v-for="cmd in store.getCommandsByGroup(undefined).filter(matchesSearch)"
             :key="cmd.id"
@@ -314,6 +344,38 @@ const groupDropIndicator = ref<{ id: string; position: DropPosition } | null>(nu
 const commandDropIndicator = ref<{ id: string; position: DropPosition } | null>(null)
 const isSearchActive = computed(() => searchQuery.value.trim().length > 0)
 
+// 按钮样式下分组标题改为 Tab：同一时间只展示当前选中分组的按钮。
+const activeTabId = ref<string | null>(null)
+const hasUngroupedCommands = computed(() => store.getCommandsByGroup(undefined).length > 0)
+const showAsTabs = computed(() =>
+  isButtonMode.value && !isSearchActive.value && store.groups.length > 0
+)
+const availableTabIds = computed<string[]>(() => {
+  const ids = store.groups.map(g => g.id)
+  if (hasUngroupedCommands.value) ids.push('__ungrouped__')
+  return ids
+})
+watch(availableTabIds, (ids) => {
+  if (!activeTabId.value || !ids.includes(activeTabId.value)) {
+    activeTabId.value = ids[0] ?? null
+  }
+}, { immediate: true })
+const effectiveTabId = computed(() =>
+  activeTabId.value && availableTabIds.value.includes(activeTabId.value)
+    ? activeTabId.value
+    : availableTabIds.value[0] ?? null
+)
+function selectTab(id: string) {
+  activeTabId.value = id
+}
+function onGroupHeaderClick(id: string) {
+  if (isButtonMode.value) {
+    activeTabId.value = id
+    return
+  }
+  toggleGroup(id)
+}
+
 // All expandable ids: group ids plus the "__ungrouped__" sentinel.
 function allExpandableIds(): string[] {
   return [...store.groups.map(g => g.id), '__ungrouped__']
@@ -382,6 +444,15 @@ function matchesSearch(cmd: QuickCommand): boolean {
 
 function getAllVisibleIds(): string[] {
   const ids: string[] = []
+  if (showAsTabs.value) {
+    const tabId = effectiveTabId.value
+    if (!tabId) return ids
+    const groupId = tabId === '__ungrouped__' ? undefined : tabId
+    for (const c of store.getCommandsByGroup(groupId).filter(matchesSearch)) {
+      ids.push(c.id)
+    }
+    return ids
+  }
   for (const g of store.groups) {
     if (expandedGroups.value.has(g.id)) {
       for (const c of store.getCommandsByGroup(g.id).filter(matchesSearch)) {
@@ -839,6 +910,41 @@ watch(searchQuery, (q) => {
 .qc-icon-btn:hover {
   color: var(--text-primary);
   background: var(--bg-hover);
+}
+
+.qc-tabs {
+  display: flex;
+  gap: 0.25rem;
+  padding: 0.25rem 0.5rem 0;
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+
+.qc-tab {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  padding: 0.1875rem 0.625rem;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-ui);
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.qc-tab:hover {
+  background: var(--bg-hover);
+}
+
+.qc-tab.active {
+  background: var(--accent-subtle);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.qc-tab.drag-over {
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 .qc-list {
