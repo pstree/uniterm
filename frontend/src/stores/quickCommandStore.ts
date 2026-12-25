@@ -13,6 +13,7 @@ export interface QuickCommand {
   // 运行时是否补回车执行：缺省（undefined）= true，显式 false 表示单击只上屏
   // 不执行，等用户自己敲回车。持久化到 quickCommands.json（后端 AutoEnter）。
   autoEnter?: boolean
+  cursorPos?: number
 }
 
 // 归一化：只有显式 false 才写盘（省略即默认带回车），让老文件保持干净。
@@ -77,7 +78,9 @@ export const useQuickCommandStore = defineStore('quickCommands', () => {
     if (loaded.value) return
     try {
       const data: QuickCommandData = await LoadQuickCommands()
-      groups.value = data.groups || []
+      // sortOrder is authoritative for group order; the sort is stable so
+      // legacy data with equal (e.g. all-zero) values keeps its array order.
+      groups.value = (data.groups || []).slice().sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
       commands.value = data.commands || []
     } catch (e) {
       console.error('Failed to load quick commands:', e)
@@ -103,7 +106,7 @@ export const useQuickCommandStore = defineStore('quickCommands', () => {
     const group: QuickCommandGroup = {
       id: genId('qcg'),
       name,
-      sortOrder: groups.value.length,
+      sortOrder: groups.value.reduce((max, g) => Math.max(max, g.sortOrder + 1), 0),
     }
     groups.value.push(group)
     save()
@@ -123,7 +126,7 @@ export const useQuickCommandStore = defineStore('quickCommands', () => {
     const group: QuickCommandGroup = {
       id: genId('qcg'),
       name: name || src.name,
-      sortOrder: groups.value.length,
+      sortOrder: groups.value.reduce((max, g) => Math.max(max, g.sortOrder + 1), 0),
     }
     groups.value.push(group)
     getCommandsByGroup(sourceId).forEach((c, i) => {
@@ -135,6 +138,7 @@ export const useQuickCommandStore = defineStore('quickCommands', () => {
         groupId: group.id,
         sortOrder: i,
         autoEnter: c.autoEnter,
+        cursorPos: c.cursorPos,
       })
     })
     save()
@@ -145,33 +149,63 @@ export const useQuickCommandStore = defineStore('quickCommands', () => {
     if (deleteCommands) {
       commands.value = commands.value.filter(c => c.groupId !== id)
     } else {
-      commands.value.forEach(c => { if (c.groupId === id) c.groupId = undefined })
+      // Append the orphaned commands to the end of the ungrouped list so
+      // their sortOrder does not collide with existing ungrouped entries.
+      let next = commands.value
+        .filter(c => !c.groupId)
+        .reduce((max, c) => Math.max(max, c.sortOrder + 1), 0)
+      commands.value.forEach(c => {
+        if (c.groupId === id) {
+          c.groupId = undefined
+          c.sortOrder = next++
+        }
+      })
     }
     groups.value = groups.value.filter(g => g.id !== id)
     save()
   }
 
-  function addCommand(name: string | undefined, command: string, groupId?: string, remark?: string, autoEnter?: boolean): QuickCommand {
+  function addCommand(name: string | undefined, command: string, groupId?: string, remark?: string, cursorPos?: number, autoEnter?: boolean): QuickCommand {
+    const target = groupId || undefined
+    const nextOrder = commands.value
+      .filter(c => (c.groupId || undefined) === target)
+      .reduce((max, c) => Math.max(max, c.sortOrder + 1), 0)
     const cmd: QuickCommand = {
       id: genId('qcc'),
       name: name || undefined,
       remark: remark || undefined,
       command,
-      groupId,
-      sortOrder: commands.value.filter(c => c.groupId === groupId).length,
+      groupId: target,
+      sortOrder: nextOrder,
       autoEnter: normalizeAutoEnter(autoEnter),
     }
+    if (cursorPos !== undefined) cmd.cursorPos = cursorPos
     commands.value.push(cmd)
     save()
     return cmd
   }
 
-  function updateCommand(id: string, name: string | undefined, command: string, groupId?: string, remark?: string, autoEnter?: boolean) {
+  function updateCommand(id: string, name: string | undefined, command: string, groupId?: string, remark?: string, cursorPos?: number, autoEnter?: boolean) {
     const c = commands.value.find(x => x.id === id)
     if (c) {
+      const prevGroup = c.groupId || undefined
+      const target = groupId || undefined
       c.name = name || undefined
       c.command = command
-      c.groupId = groupId
+      // Assigning undefined too so clearing the marker in the editor drops the
+      // field on save.
+      if (cursorPos === undefined) delete c.cursorPos
+      else c.cursorPos = cursorPos
+      if (prevGroup !== target) {
+        // Moving to another group appends at its end instead of keeping the
+        // old sortOrder, which could place it in the middle of the target.
+        const nextOrder = commands.value
+          .filter(x => (x.groupId || undefined) === target && x.id !== id)
+          .reduce((max, x) => Math.max(max, x.sortOrder + 1), 0)
+        c.groupId = target
+        c.sortOrder = nextOrder
+        normalizeCommandOrder(prevGroup)
+      }
       if (remark !== undefined) c.remark = remark || undefined
       c.autoEnter = normalizeAutoEnter(autoEnter)
       save()
@@ -183,39 +217,65 @@ export const useQuickCommandStore = defineStore('quickCommands', () => {
     save()
   }
 
-  // 拖拽排序：把命令移到 targetGroupId 里、beforeCmdId 之前（不传 = 该组末尾），
-  // 并重排受影响的组（源组 + 目标组）的 sortOrder，让磁盘上的顺序和界面一致。
-  function moveCommand(cmdId: string, targetGroupId?: string, beforeCmdId?: string) {
-    const cmd = commands.value.find(c => c.id === cmdId)
-    if (!cmd || cmdId === beforeCmdId) return
-    const fromGroup = cmd.groupId || undefined
-    const toGroup = targetGroupId || undefined
-    const orderedTarget = commands.value
-      .filter(c => c.id !== cmdId && (c.groupId || undefined) === toGroup)
-      .sort((a, b) => a.sortOrder - b.sortOrder)
-    const at = beforeCmdId ? orderedTarget.findIndex(c => c.id === beforeCmdId) : -1
-    cmd.groupId = toGroup
-    orderedTarget.splice(at < 0 ? orderedTarget.length : at, 0, cmd)
-    orderedTarget.forEach((c, i) => { c.sortOrder = i })
-    if (fromGroup !== toGroup) {
-      commands.value
-        .filter(c => (c.groupId || undefined) === fromGroup)
-        .sort((a, b) => a.sortOrder - b.sortOrder)
-        .forEach((c, i) => { c.sortOrder = i })
-    }
-    save()
-  }
-
   function getCommandsByGroup(groupId?: string): QuickCommand[] {
     return commands.value
       .filter(c => (c.groupId || undefined) === (groupId || undefined))
       .sort((a, b) => a.sortOrder - b.sortOrder)
   }
 
+  // Rewrite sortOrder to 0..n-1 for one group's commands, keeping their
+  // current sortOrder order.
+  function normalizeCommandOrder(groupId?: string) {
+    const target = groupId || undefined
+    const ordered = commands.value
+      .filter(c => (c.groupId || undefined) === target)
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+    ordered.forEach((c, i) => { c.sortOrder = i })
+  }
+
+  // Move a command within its group or into another group, landing right
+  // before beforeId (or at the group's end when beforeId is omitted).
+  function moveCommand(cmdId: string, targetGroupId: string | undefined, beforeId?: string) {
+    const cmd = commands.value.find(c => c.id === cmdId)
+    if (!cmd) return
+    const target = targetGroupId || undefined
+    const source = cmd.groupId || undefined
+    const targetList = commands.value
+      .filter(c => (c.groupId || undefined) === target && c.id !== cmdId)
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+    let insertAt = targetList.length
+    if (beforeId) {
+      const idx = targetList.findIndex(c => c.id === beforeId)
+      if (idx >= 0) insertAt = idx
+    }
+    targetList.splice(insertAt, 0, cmd)
+    cmd.groupId = target
+    targetList.forEach((c, i) => { c.sortOrder = i })
+    if (source !== target) normalizeCommandOrder(source)
+    save()
+  }
+
+  // Move a group to a new position, landing right before beforeId (or at the
+  // end when beforeId is omitted), then renumber sortOrder.
+  function moveGroup(groupId: string, beforeId?: string) {
+    const group = groups.value.find(g => g.id === groupId)
+    if (!group) return
+    const rest = groups.value.filter(g => g.id !== groupId)
+    let insertAt = rest.length
+    if (beforeId) {
+      const idx = rest.findIndex(g => g.id === beforeId)
+      if (idx >= 0) insertAt = idx
+    }
+    rest.splice(insertAt, 0, group)
+    rest.forEach((g, i) => { g.sortOrder = i })
+    groups.value = rest
+    save()
+  }
+
   return {
     groups, commands, loaded,
     load, save,
-    addGroup, renameGroup, deleteGroup, duplicateGroup,
+    addGroup, renameGroup, deleteGroup, duplicateGroup, moveGroup,
     addCommand, updateCommand, deleteCommand, moveCommand,
     getCommandsByGroup,
   }

@@ -233,6 +233,10 @@
       <QuickCommandsPanel v-if="uiLayout.isViewActive('quickCommands')" ref="quickCommandsRef" />
     </DockHost>
 
+    <DockHost :location="uiLayout.effectiveLocation('macros')">
+      <MacrosPanel v-if="uiLayout.isViewActive('macros')" ref="macrosRef" />
+    </DockHost>
+
     <DockHost :location="uiLayout.effectiveLocation('tunnels')">
       <TunnelsPanel v-if="!webServerMode && uiLayout.isViewActive('tunnels')" />
     </DockHost>
@@ -364,6 +368,7 @@ import { useSettingsStore } from '../stores/settingsStore'
 import { useI18n } from '../i18n'
 import { useLazyMount } from '../composables/useLazyMount'
 import type QuickCommandsPanelComponent from './QuickCommandsPanel.vue'
+import type MacrosPanelComponent from './MacrosPanel.vue'
 import type AISidebarComponent from './AISidebar.vue'
 import type ConnectionContextMenuComponent from './ConnectionContextMenu.vue'
 import type GroupContextMenuComponent from './GroupContextMenu.vue'
@@ -371,6 +376,7 @@ const ConnectionForm = defineAsyncComponent(() => import('./ConnectionForm.vue')
 const ExportDialog = defineAsyncComponent(() => import('./ExportDialog.vue'))
 const ImportDialog = defineAsyncComponent(() => import('./ImportDialog.vue'))
 const QuickCommandsPanel = defineAsyncComponent(() => import('./QuickCommandsPanel.vue'))
+const MacrosPanel = defineAsyncComponent(() => import('./MacrosPanel.vue'))
 const TunnelsPanel = defineAsyncComponent(() => import('./TunnelsPanel.vue'))
 const HistoryPanel = defineAsyncComponent(() => import('./HistoryPanel.vue'))
 const CommandSendPanel = defineAsyncComponent(() => import('./CommandSendPanel.vue'))
@@ -451,6 +457,7 @@ const editConfig = ref<ConnectionConfig | undefined>(undefined)
 const uiLayout = useUiLayoutStore()
 const { sidebarActiveView: activeView } = storeToRefs(uiLayout)
 const quickCommandsRef = ref<InstanceType<typeof QuickCommandsPanelComponent> | null>(null)
+const macrosRef = ref<InstanceType<typeof MacrosPanelComponent> | null>(null)
 const aiRef = ref<InstanceType<typeof AISidebarComponent> | null>(null)
 const aiActive = computed(() => uiLayout.isViewActive('ai'))
 const aiMounted = useLazyMount(aiActive)
