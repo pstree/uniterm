@@ -14,6 +14,7 @@ import {
   ElInputNumber,
   ElLoading,
   ElOption,
+  ElPopover,
   ElRadio,
   ElRadioButton,
   ElRadioGroup,
@@ -30,6 +31,7 @@ import 'element-plus/dist/index.css'
 import '@fontsource-variable/jetbrains-mono'
 import App from './App.vue'
 import './style.css'
+import './tools.css'
 import { Window } from '@wailsio/runtime'
 import { useSettingsStore } from './stores/settingsStore'
 import { setLocale } from './i18n'
@@ -70,6 +72,7 @@ for (const component of [
   ElInput,
   ElInputNumber,
   ElOption,
+  ElPopover,
   ElRadio,
   ElRadioButton,
   ElRadioGroup,

@@ -1,3 +1,4 @@
+import { panelShellPath, winRMShellLabel } from './panelShell'
 import { chat, AVAILABLE_TOOLS, ChatCancelledError, ChatTimeoutError, captureChatConfiguration } from './llm'
 import { prepareAgentContext } from './contextCompaction'
 import { executeCommand, startCommand, captureTerminal, collectOutput, sendTerminalKey, interruptJob } from './terminalAgent'
@@ -312,9 +313,12 @@ export function capToolResult(text: string): string {
   return `${head}\n\n─────── [已截断: 工具结果共 ${text.length} 字节, 已省略 ${omitted} 字节] ────────\n调整工具参数（如 head_lines / tail_lines）或分段调用以查看被截断部分。\n\n${tail}`
 }
 
-function formatExecuteResult(result: ExecuteResult): string {
+export function formatExecuteResult(result: ExecuteResult): string {
   if (result.completed ?? (!result.cancelled && !result.timedOut && result.exitCode >= 0)) {
-    return `${result.output}\n\n[COMMAND COMPLETED]`
+    const code = result.exitCode
+    if (code == null || code === -1) return `${result.output}\n\n[COMMAND COMPLETED]\nExit Code: unknown`
+    const status = code === 0 ? '[COMMAND COMPLETED]' : '[COMMAND FAILED]'
+    return `${result.output}\n\n${status}\nExit Code: ${code}`
   }
   if (!result.timedOut) return `${result.output}\n\n[COMMAND COMPLETION UNCONFIRMED]`
   // Put the timeout guidance right after the status line so the AI sees the
@@ -361,15 +365,15 @@ function getShellName(path?: string): string {
  */
 function getShellGuidance(shellPath?: string, isWindowsShell?: boolean, isWindowsOpenSSH?: boolean): string {
   if (isWindowsOpenSSH) {
-    return '\n\nThe active terminal is a Windows OpenSSH remote. Its shell could be CMD or PowerShell — determine which first (e.g. run `echo %COMSPEC%` / `ver` for CMD, or `$PSVersionTable` for PowerShell), then use the matching syntax: CMD (dir, type, cd, wmic) or PowerShell (Get-ChildItem, Get-Content, Set-Location).'
+    return '\n\nThe first listed panel with an active session is a Windows OpenSSH remote. Its shell could be CMD or PowerShell — determine which first (e.g. run `echo %COMSPEC%` / `ver` for CMD, or `$PSVersionTable` for PowerShell), then use the matching syntax: CMD (dir, type, cd, wmic) or PowerShell (Get-ChildItem, Get-Content, Set-Location).'
   }
   if (isWindowsShell) {
     const isCmd = shellPath?.toLowerCase().includes('cmd')
     return isCmd
-      ? '\n\nThe active terminal is Windows CMD. Use CMD syntax (dir, cd, type, wmic, etc.).'
-      : '\n\nThe active terminal is Windows PowerShell. Use cmdlets like Get-ChildItem, Set-Location, Get-Content, etc.'
+      ? '\n\nThe first listed panel with an active session is Windows CMD. Use CMD syntax (dir, cd, type, wmic, etc.).'
+      : '\n\nThe first listed panel with an active session is Windows PowerShell. Use cmdlets like Get-ChildItem, Set-Location, Get-Content, etc.'
   }
-  return '\n\nThe active terminal is a Unix-like shell. Use standard Unix syntax (ls, cat, grep, find, etc.).'
+  return '\n\nThe first listed panel with an active session is a Unix-like shell. Use standard Unix syntax (ls, cat, grep, find, etc.).'
 }
 
 /**
@@ -400,23 +404,32 @@ function buildDynamicContext(sessionId: string): string {
 
   if (panelIds.length === 0) return ''
 
+  // List every existing bound panel so the model sees the same associated set
+  // as the sidebar. Panels without an active session stay visible but marked
+  // unavailable instead of disappearing or being silently replaced.
+  const panels: NonNullable<ReturnType<typeof panelStore.getPanel>>[] = []
+  for (const id of panelIds) {
+    const p = panelStore.getPanel(id)
+    if (p) panels.push(p)
+  }
+  if (panels.length === 0) return ''
+
   const parts: string[] = []
   parts.push('AVAILABLE PANELS:')
 
   // Collect panels, dedupe titles with id suffix
   const titleCounts = new Map<string, number>()
-  const panels = panelIds.map(id => panelStore.getPanel(id)).filter(Boolean)
 
   // First pass: count titles to detect duplicates
   for (const p of panels) {
-    titleCounts.set(p!.title, (titleCounts.get(p!.title) || 0) + 1)
+    titleCounts.set(p.title, (titleCounts.get(p.title) || 0) + 1)
   }
 
   // Second pass: build display names
+  const multiple = panels.length > 1
   let idx = 1
   for (const p of panels) {
-    if (!p) continue
-    const shellPath = p.config?.shellPath
+    const shellPath = panelShellPath(p)
     const shellName = shellPath
       ? getShellName(shellPath)
       : (p.type === 'ssh' ? (isWindowsOpenSSHPanel(p) ? 'SSH (Windows OpenSSH)' : 'SSH (Unix-like)') : 'Unknown')
@@ -426,32 +439,38 @@ function buildDynamicContext(sessionId: string): string {
       : p.title
 
     const lineParts: string[] = []
-    lineParts.push(`  ${idx}. "${displayName}" [${shellName}]`)
+    lineParts.push(`  ${idx}. "${displayName}" [${winRMShellLabel(p) || shellName}]`)
 
     if (p.type === 'ssh' && p.config) {
       lineParts.push(` [SSH: ${p.config.user}@${p.config.host}:${p.config.port}]`)
     }
+    if (!p.sessionId) lineParts.push(' (no active session)')
 
     parts.push(lineParts.join(''))
     idx++
   }
 
-  // Multiple panels are ambiguous — make the model ask instead of guessing
-  // the first locked panel (issue #974).
-  if (panels.length > 1) {
-    parts.push('\nMultiple panels are associated. When the user has NOT specified which panel to run a command in, ask them first (via ask_user) instead of picking one yourself.')
+  if (panels.some(p => p && winRMShellLabel(p))) {
+    parts.push('For WinRM, use syntax and cmdlets supported by the selected panel’s Windows PowerShell version. Do not assume versions match across panels. On 2.0 avoid newer cmdlets such as Get-CimInstance and ConvertFrom-Json.')
+  }
+
+  // Every attached panel is a terminal the model can drive directly via the
+  // `panel` tool argument. Require an explicit target instead of relying on an
+  // implicit default panel, so the model never assumes a target that differs
+  // from what runtime resolution would pick.
+  if (multiple) {
+    parts.push('\nMultiple terminals are attached. Always pass the target panel\'s exact title as "panel"; a panel marked "(no active session)" cannot be targeted.')
   }
 
   parts.push('\n' + '='.repeat(40))
 
-  // Terminal switch detection
+  // Associated panel set changed: a previously used panel is no longer bound.
+  // There is no single implicit "now targeting" panel — every tool call picks
+  // its target explicitly via the `panel` argument — so just point the model
+  // back at the refreshed list.
   const lastCtx = store.peekRuntime(sessionId)?.lastPanelContext
   if (lastCtx && boundPanels.length > 0 && !boundPanels.includes(lastCtx.panelId)) {
-    const prev = lastCtx.shellPath ? getShellName(lastCtx.shellPath) : 'another terminal'
-    const firstPanel = panelStore.getPanel(boundPanels[0])
-    const currShell = firstPanel?.config?.shellPath
-    const curr = currShell ? getShellName(currShell) : (firstPanel?.type === 'ssh' ? 'SSH' : 'local terminal')
-    parts.push(`\n【NOTICE】User changed AI panel selection from "${prev}" to "${curr}". Now targeting "${firstPanel?.title || 'unknown'}". Reassess the environment from scratch.`)
+    parts.push('\n【NOTICE】The set of associated panels changed: a previously used panel is no longer attached. Re-read AVAILABLE PANELS above and pass the target panel\'s exact title as "panel".')
   }
 
   return parts.join('\n')
@@ -464,7 +483,7 @@ function buildDynamicContext(sessionId: string): string {
 function buildSystemPrompt(sessionId?: string): string {
   const store = useAIStore()
   const activePanel = getSessionActivePanel(sessionId)
-  const shellPath = activePanel?.config?.shellPath
+  const shellPath = panelShellPath(activePanel)
   const isWindowsShell = !!shellPath && (
     shellPath.toLowerCase().includes('powershell') ||
     shellPath.toLowerCase().includes('pwsh') ||
@@ -619,7 +638,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
   const trackPanelId = panelScope[0] ?? getActivePanel()?.id
   if (trackPanelId) {
     const tp = panelStore.getPanel(trackPanelId)
-    store.setLastPanelContext(trackPanelId, tp?.config?.shellPath || '', sessionId)
+    store.setLastPanelContext(trackPanelId, panelShellPath(tp) || '', sessionId)
   }
 
   // An attachment-only turn (paste a screenshot, hit send) is a valid user
@@ -819,6 +838,13 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
       if (chatOptions._rawApiMsg) {
         assistantMsg._rawApiMsg = chatOptions._rawApiMsg
       }
+      // Record normalized token usage (real or estimated fallback) on both
+      // the assistant message and the session cumulative summary.
+      const turnUsage = (chatOptions as any)._usage
+      if (turnUsage) {
+        assistantMsg.usage = turnUsage
+        store.recordSessionUsage(sessionId, turnUsage, true)
+      }
       // Backfill thinking if live ai:thinking events were missed
       const thinkingFromResponse = (chatOptions as any)._thinkingText as string | undefined
       if (thinkingFromResponse && !assistantMsg.thinking) {
@@ -830,7 +856,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
       // Stamp duration if the turn ended without visible output tokens
       finalizeThinkingDuration(assistantMsg)
       // Save immediately so the complete assistant content and raw API message are persisted
-      store.doSave()
+      store.doSave(sessionId ?? undefined)
     } catch (e: any) {
       if (!isCurrent()) {
         cleanupStreamListeners()
@@ -866,7 +892,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
       store.setDebugInfo(store.conversationFor(sessionId), errMsg, sessionId)
       // The placeholder was saved before the request. Persist the failure
       // immediately too, otherwise the last failed turn stays blank on disk.
-      store.doSave()
+      store.doSave(sessionId ?? undefined)
       rt.isRunning = false
       cleanupStreamListeners()
       return
@@ -1151,11 +1177,10 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
           return
         }
         noteObservedOutput(result.output, undefined, sessionId)
-        const status = result.completed ? '[COMMAND COMPLETED]' : '[COMMAND COMPLETION UNCONFIRMED]'
         addSessionMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
-          content: capToolResult(`${result.output}\n\n${status}`),
+          content: capToolResult(formatExecuteResult(result)),
           tool_call_id: tu.id
         })
       } catch (e: any) {
@@ -1404,7 +1429,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
   cleanupStreamListeners()
   rt.isRunning = false
   if (!rt.stopRequested) store.markSessionCompleted(sessionId)
-  store.doSave()
+  store.doSave(sessionId ?? undefined)
   } finally {
     cleanupStreamListeners()
     // Waiting for confirmation/question keeps the session running and its
